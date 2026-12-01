@@ -1,0 +1,12 @@
+-r requirements.txt
+# In-process blockchain for tests / offline demo.
+# Installed WITHOUT the web3[tester] / eth-tester[py-evm] extras on purpose:
+# those pull in safe-pysha3, which has no Windows wheel for Python 3.13+/3.14
+# and needs Microsoft C++ Build Tools to compile. eth-hash uses pycryptodome instead.
+eth-tester==0.14.0b1
+py-evm==0.12.1b1
+mongomock==4.3.0
+httpx==0.28.1
+pytest==9.1.1
+pytest-cov
+ruff

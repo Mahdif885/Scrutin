@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrutin · Voter</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main>
+  <!-- Connexion -->
+  <section class="split" id="login-view" hidden>
+    <div>
+      <h1>Votez.<br>Puis vérifiez que votre voix a été comptée.</h1>
+      <p class="lede">Une élection expérimentale où chaque bulletin est scellé par la cryptographie et inscrit sur une blockchain impossible à modifier après coup.</p>
+      <ol class="steps">
+        <li><div><h3>Connectez-vous</h3><p>Votre identité et votre rôle sont vérifiés avant toute action.</p></div></li>
+        <li><div><h3>Remplissez votre bulletin</h3><p>Votre choix est haché en SHA-256, signé par le serveur et stocké chiffré.</p></div></li>
+        <li><div><h3>Conservez votre reçu</h3><p>Le smart contract n'accepte qu'un seul vote par personne. Votre reçu permet de vérifier votre vote à tout moment.</p></div></li>
+      </ol>
+    </div>
+    <form class="sheet" id="login-form" autocomplete="on">
+      <h2>Connexion</h2>
+      <p class="muted small" style="margin:6px 0 22px">Utilisez le compte fourni par votre administrateur.</p>
+      <label class="field"><span>Nom d'utilisateur</span><input id="u" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <label class="field"><span>Mot de passe</span><input id="p" type="password" required autocomplete="current-password"></label>
+      <button class="btn wide" type="submit">Se connecter</button>
+      <div id="login-msg" hidden></div>
+    </form>
+  </section>
+
+  <!-- Changement de mot de passe -->
+  <section class="split" id="password-view" hidden>
+    <div>
+      <h1 id="pw-title">Choisissez un nouveau mot de passe.</h1>
+      <p class="lede" id="pw-lede">Après le changement, toutes vos autres sessions ouvertes sont fermées.</p>
+      <ul class="checks" id="pw-rules" style="margin-top:28px" aria-live="polite"></ul>
+    </div>
+    <form class="sheet" id="pw-form" autocomplete="on">
+      <h2>Changer le mot de passe</h2>
+      <p class="muted small" style="margin:6px 0 22px" id="pw-who"></p>
+      <input type="text" id="pw-user" autocomplete="username" hidden>
+      <label class="field"><span>Mot de passe actuel</span><input id="pw-current" type="password" required autocomplete="current-password"></label>
+      <label class="field"><span>Nouveau mot de passe</span><input id="pw-new" type="password" required autocomplete="new-password"></label>
+      <label class="field"><span>Confirmer le nouveau mot de passe</span><input id="pw-confirm" type="password" required autocomplete="new-password"></label>
+      <button class="btn wide" type="submit" id="pw-btn" disabled>Changer le mot de passe</button>
+      <p class="small" style="margin-top:14px" id="pw-cancel" hidden><a href="index.html">Annuler</a></p>
+      <div id="pw-msg" hidden></div>
+    </form>
+  </section>
+
+  <!-- Bulletin -->
+  <section id="ballot-view" hidden>
+    <form class="sheet ballot" id="vote-form">
+      <div class="ballot-head">
+        <div>
+          <h1 id="election-title" style="font-size:clamp(26px,3.6vw,36px)">Élection</h1>
+          <p class="instr" id="instr">Cochez un seul candidat, puis validez votre vote.</p>
+        </div>
+        <span class="chip neutral" id="state-chip">Chargement</span>
+      </div>
+      <ul class="ballot-list" id="candidates"></ul>
+      <div class="ballot-foot">
+        <p id="foot-note">Une fois validé, votre vote est définitif. Le smart contract refuse un second vote de la même personne.</p>
+        <button class="btn" type="submit" id="vote-btn" disabled>Voter</button>
+      </div>
+    </form>
+    <div id="vote-msg" hidden></div>
+
+    <!-- Reçu -->
+    <section class="sheet receipt" id="receipt-view" hidden aria-live="polite">
+      <div class="receipt-head">
+        <div>
+          <h2>Votre vote est enregistré</h2>
+          <p id="receipt-sub"></p>
+        </div>
+        <a class="btn quiet" id="check-link" href="verify.html">Vérifier ce reçu</a>
+      </div>
+      <div id="receipt-fp"></div>
+      <div class="fp-caption"><span>Empreinte du hash SHA-256 de votre bulletin</span><span>La même image figure sur la blockchain</span></div>
+      <dl class="kv" id="receipt"></dl>
+    </section>
+  </section>
+</main>
+<footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
+
+<script src="js/api.js?v=2026-11-03"></script>
+<script>
+async function showBallot() {
+  if (API.role() === "admin") { location.href = "admin.html"; return; }
+  $("#login-view").hidden = true;
+  $("#ballot-view").hidden = false;
+
+  const [e, status] = await Promise.all([API.request("/election"), API.request("/vote/status")]);
+  $("#election-title").textContent = e.election_name;
+  const open = e.state === "Open";
+  const chip = $("#state-chip");
+  chip.className = `chip ${open ? "ok" : e.state === "Closed" ? "neutral" : "warn"}`;
+  chip.textContent = { Open: "Vote ouvert", Closed: "Vote clos", Setup: "Pas encore ouvert" }[e.state];
+
+  const locked = status.has_voted || !open;
+  $("#candidates").replaceChildren(...e.candidates.map((c) =>
+    el("li", {}, el("label", { class: "ballot-option" },
+      el("input", { type: "radio", name: "candidate", value: c.id, required: true, disabled: locked }),
+      el("span", { class: "mark", "aria-hidden": "true" }),
+      el("span", { class: "name" }, c.name),
+      c.votes !== undefined ? el("span", { class: "tally" }, `${c.votes} voix`) : null))));
+  if (!e.candidates.length) $("#candidates").append(el("li", { class: "ballot-option" }, el("span", { class: "muted" }, "Aucun candidat n'a encore été ajouté.")));
+
+  if (status.has_voted) {
+    $("#instr").textContent = "Vous avez déjà voté pour cette élection.";
+    $("#foot-note").textContent = "Un second vote serait refusé par le smart contract. Utilisez votre reçu sur la page Vérifier pour contrôler votre vote.";
+  } else if (!open) {
+    $("#instr").textContent = e.state === "Setup" ? "Le vote n'est pas encore ouvert. Revenez quand l'administrateur l'aura ouvert." : "Le vote est clos.";
+  }
+  document.querySelectorAll("input[name=candidate]").forEach((r) => r.addEventListener("change", () => ($("#vote-btn").disabled = false)));
+}
+
+function showReceipt(r) {
+  $("#receipt-view").hidden = false;
+  $("#receipt-sub").textContent = `Inscrit dans le bloc ${r.block_number}, enregistrement n° ${r.record_index}. Conservez l'identifiant du reçu pour vérifier votre vote plus tard.`;
+  $("#receipt-fp").replaceChildren(fingerprint(r.ballot_hash));
+  $("#check-link").href = `verify.html?receipt=${encodeURIComponent(r.receipt_id)}`;
+  const copyBtn = el("button", { type: "button", class: "btn quiet", style: { minHeight: "34px", padding: "0 12px" } }, "Copier");
+  copyBtn.onclick = () => copyText(r.receipt_id, copyBtn);
+  $("#receipt").replaceChildren(
+    el("dt", {}, "Identifiant du reçu"), el("dd", {}, el("div", { class: "copy-row" }, el("span", { class: "hash" }, r.receipt_id), copyBtn)),
+    el("dt", {}, "Hash du bulletin"), el("dd", { class: "hash" }, r.ballot_hash),
+    el("dt", {}, "Transaction"), el("dd", { class: "hash" }, r.tx_hash),
+    el("dt", {}, "Signé par"), el("dd", { class: "hash" }, r.signer),
+    el("dt", {}, "Signature"), el("dd", { class: "hash" }, short(r.signature, 24, 12)),
+  );
+  $("#receipt-view").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+
+// ------------------------------------------------------------ password change
+const RULES = [
+  ["length", "Au moins 10 caractères", (pw) => pw.length >= 10],
+  ["mix", "Au moins 3 types : minuscules, majuscules, chiffres, symboles",
+    (pw) => [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length >= 3],
+  ["user", "Ne contient pas votre nom d'utilisateur", (pw) => !!pw && !pw.toLowerCase().includes((API.username() || "").toLowerCase())],
+  ["differs", "Différent du mot de passe actuel", (pw) => !!pw && pw !== $("#pw-current").value],
+  ["confirm", "Les deux saisies sont identiques", (pw) => !!pw && pw === $("#pw-confirm").value],
+];
+function updateRules() {
+  const pw = $("#pw-new").value;
+  let ok = true;
+  $("#pw-rules").replaceChildren(...RULES.map(([, label, test]) => {
+    const pass = test(pw); ok = ok && pass;
+    return el("li", { class: pw ? (pass ? "pass" : "fail") : "" },
+      el("span", { class: "tick", "aria-hidden": "true" }, !pw ? "·" : pass ? "✓" : "✕"), el("span", {}, label));
+  }));
+  $("#pw-btn").disabled = !ok || !$("#pw-current").value;
+}
+["#pw-current", "#pw-new", "#pw-confirm"].forEach((s) => $(s).addEventListener("input", updateRules));
+
+function showPasswordView(forced) {
+  $("#login-view").hidden = true; $("#ballot-view").hidden = true; $("#password-view").hidden = false;
+  $("#pw-user").value = API.username() || "";
+  $("#pw-who").textContent = `Compte : ${API.username()}`;
+  if (forced) {
+    $("#pw-title").textContent = "Choisissez votre propre mot de passe avant de continuer.";
+    $("#pw-lede").textContent = "Votre compte utilise encore le mot de passe fourni à sa création. Remplacez-le par un mot de passe que vous seul connaissez.";
+  }
+  $("#pw-cancel").hidden = forced;
+  updateRules();
+  $("#pw-current").focus();
+}
+
+$("#pw-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  $("#pw-btn").disabled = true;
+  try {
+    await API.changePassword($("#pw-current").value, $("#pw-new").value);
+    flashNext("Mot de passe modifié. Vos autres sessions ont été fermées.");
+    afterSignIn();
+  } catch (err) { notice("#pw-msg", err.message, "error"); updateRules(); }
+};
+
+function afterSignIn() {
+  if (API.mustChange()) { showPasswordView(true); return; }
+  const next = safeNext(params.get("next"));
+  if (next && !(next.startsWith("admin.html") && API.role() !== "admin")) { location.href = next; return; }
+  if (API.role() === "admin") { location.href = "admin.html"; return; }
+  history.replaceState(null, "", "index.html");
+  renderHeader();
+  $("#password-view").hidden = true;
+  showFlash();
+  showBallot().catch((e) => notice("#vote-msg", e.message, "error"));
+}
+
+$("#login-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const btn = ev.submitter; btn.disabled = true;
+  try { await API.login($("#u").value.trim(), $("#p").value); }
+  catch (err) { notice("#login-msg", err.message, "error"); btn.disabled = false; return; }
+  btn.disabled = false;
+  renderHeader();
+  afterSignIn();
+};
+
+$("#vote-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const choice = document.querySelector("input[name=candidate]:checked");
+  if (!choice) return;
+  $("#vote-btn").disabled = true;
+  $("#vote-btn").textContent = "Enregistrement…";
+  try {
+    const r = await API.request("/vote", { method: "POST", body: { candidate_id: Number(choice.value) } });
+    document.querySelectorAll("input[name=candidate]").forEach((i) => (i.disabled = true));
+    $("#instr").textContent = "Votre vote a été pris en compte.";
+    $("#foot-note").textContent = "Votre bulletin est scellé. Toute modification ultérieure serait détectée.";
+    $("#vote-btn").textContent = "Vote enregistré";
+    showReceipt(r);
+  } catch (err) {
+    $("#vote-btn").textContent = "Voter";
+    $("#vote-btn").disabled = err.status === 409;
+    notice("#vote-msg", err.message, "error");
+  }
+};
+
+const params = new URLSearchParams(location.search);
+const WHY = {
+  login: "Connectez-vous pour accéder à cette page.",
+  expired: "Votre session a expiré (30 minutes). Reconnectez-vous pour continuer.",
+  role: "Cette page est réservée aux administrateurs. Connectez-vous avec un compte administrateur.",
+};
+if (API.token() && (API.mustChange() || params.get("view") === "password")) {
+  showPasswordView(API.mustChange());
+} else if (API.token()) {
+  showBallot().catch((e) => (API.mustChange() ? showPasswordView(true) : notice("#vote-msg", e.message, "error")));
+  if (params.get("why") === "role") { toast("Accès refusé : cette page est réservée aux administrateurs.", "error"); history.replaceState(null, "", "index.html"); }
+} else {
+  $("#login-view").hidden = false;
+  if (WHY[params.get("why")]) notice("#login-msg", WHY[params.get("why")], "info");
+}
+</script>
+</body>
+</html>

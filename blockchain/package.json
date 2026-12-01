@@ -1,0 +1,12 @@
+{
+  "name": "evoting-blockchain-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Smart contract for the experimental blockchain e-voting prototype",
+  "scripts": {
+    "compile": "node compile.js"
+  },
+  "devDependencies": {
+    "solc": "0.8.26"
+  }
+}

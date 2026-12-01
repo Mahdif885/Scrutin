@@ -1,0 +1,45 @@
+name: evoting
+
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:-rootpassword}
+    volumes: [mongo-data:/data/db]
+    ports: ["${MONGO_PORT:-27017}:27017"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      retries: 5
+
+  blockchain:
+    # Local Ethereum node (Anvil from Foundry), state persisted in a volume
+    image: ghcr.io/foundry-rs/foundry:stable
+    user: root
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--chain-id", "31337", "--state", "/data/anvil-state.json"]
+    volumes: [chain-data:/data]
+    ports: ["${CHAIN_PORT:-8545}:8545"]
+
+  backend:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MONGO_URI: mongodb://${MONGO_ROOT_USER:-root}:${MONGO_ROOT_PASSWORD:-rootpassword}@mongo:27017/?authSource=admin
+      BLOCKCHAIN_RPC_URL: http://blockchain:8545
+    depends_on:
+      mongo: { condition: service_healthy }
+      blockchain: { condition: service_started }
+    ports: ["${BACKEND_PORT:-8000}:8000"]
+
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports: ["${FRONTEND_PORT:-8080}:80"]
+
+volumes:
+  mongo-data:
+  chain-data:

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrutin · Administration</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main>
+  <div id="global-msg" hidden></div>
+
+  <!-- Élection -->
+  <section class="sheet">
+    <div class="section-head" style="margin-bottom:0">
+      <div>
+        <h1 id="title" style="font-size:clamp(26px,3.6vw,36px)">Élection</h1>
+        <p id="stage-help" style="font-size:15px;margin-top:6px"></p>
+      </div>
+      <button class="btn" id="advance-btn" hidden></button>
+    </div>
+    <div class="lifecycle" id="lifecycle" aria-label="Étape de l'élection"></div>
+    <div class="facts" id="facts"></div>
+  </section>
+
+  <div class="cols" style="margin-top:24px">
+    <section class="sheet">
+      <div class="section-head"><div><h2>Résultats</h2><p>Décomptés par le smart contract.</p></div></div>
+      <ul class="results" id="results"></ul>
+      <form id="cand-form" style="margin-top:24px;padding-top:20px;border-top:1px solid var(--rule-soft)">
+        <label class="field" style="margin-bottom:10px" for="cname"><span>Ajouter un candidat</span></label>
+        <div class="inline-form">
+          <input id="cname" required maxlength="80" placeholder="Nom complet" aria-label="Nom du candidat">
+          <button class="btn" type="submit">Ajouter</button>
+        </div>
+        <p class="muted small" style="margin-top:8px">Les candidats ne peuvent être ajoutés qu'avant l'ouverture du vote.</p>
+      </form>
+    </section>
+
+    <section class="sheet">
+      <div class="section-head"><div><h2>Ajouter un utilisateur</h2><p>Un électeur peut voter une fois. Un administrateur gère l'élection.</p></div></div>
+      <form id="user-form">
+        <div class="cols" style="gap:0 14px">
+          <label class="field"><span>Nom d'utilisateur</span><input id="nu" required pattern="[A-Za-z0-9_.\-]{3,50}" title="3 à 50 caractères : lettres sans accent, chiffres, . _ -" autocapitalize="none" spellcheck="false"></label>
+          <label class="field"><span>Nom complet</span><input id="nf"></label>
+          <label class="field"><span>Mot de passe initial</span><input id="np" type="password" required minlength="10" autocomplete="new-password"></label>
+          <label class="field"><span>Rôle</span><select id="nr"><option value="voter">Électeur</option><option value="admin">Administrateur</option></select></label>
+        </div>
+        <label class="check-field"><input type="checkbox" id="nmc" checked><span>Exiger un nouveau mot de passe à la première connexion</span></label>
+        <button class="btn" type="submit">Ajouter l'utilisateur</button>
+        <p class="muted small" style="margin-top:8px">Au moins 10 caractères, avec 3 types parmi : minuscules, majuscules, chiffres, symboles. Ne doit pas contenir le nom d'utilisateur.</p>
+      </form>
+    </section>
+  </div>
+
+  <!-- Utilisateurs -->
+  <section class="sheet" style="margin-top:24px">
+    <div class="section-head"><div><h2>Utilisateurs</h2><p id="turnout"></p></div></div>
+    <div class="table-wrap">
+      <table><thead><tr><th>Utilisateur</th><th>Rôle</th><th>A voté</th><th>Dernière connexion</th></tr></thead><tbody id="users"></tbody></table>
+    </div>
+  </section>
+
+  <!-- Journal de sécurité -->
+  <section class="sheet" style="margin-top:24px">
+    <div class="section-head">
+      <div><h2>Journal de sécurité</h2><p>Chaque entrée contient le SHA-256 de la précédente : toute modification d'une entrée passée est détectée.</p></div>
+      <div class="row"><span id="chain-result"></span><button class="btn quiet" id="chain-btn">Vérifier le journal</button></div>
+    </div>
+    <div class="filters" id="filters" role="group" aria-label="Filtrer les événements"></div>
+    <ul class="log" id="events"></ul>
+  </section>
+</main>
+<footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
+
+<script src="js/api.js?v=2026-11-03"></script>
+<script>
+if (!requireLogin("admin")) throw new Error("admin only");
+
+const STAGES = ["Setup", "Open", "Closed"];
+const STAGE_LABEL = { Setup: "Préparation", Open: "Vote ouvert", Closed: "Clos" };
+const STAGE_TEXT = {
+  Setup: ["Ajoutez les candidats et les électeurs, puis ouvrez le vote.", "Ouvrir le vote"],
+  Open: ["Le vote est ouvert. Les résultats restent cachés aux électeurs jusqu'à la clôture.", "Clore le vote"],
+  Closed: ["Le vote est clos. Les résultats définitifs sont visibles par tous.", null],
+};
+const EVENTS = {
+  LOGIN_SUCCESS: "Connexion", LOGIN_FAILED: "Échec de connexion", ACCOUNT_LOCKED: "Compte bloqué",
+  AUTH_REJECTED: "Requête sans authentification valide", ACCESS_DENIED: "Accès refusé",
+  VOTE_CAST: "Vote enregistré", DOUBLE_VOTE_BLOCKED: "Second vote bloqué", VOTE_REJECTED: "Vote refusé",
+  INTEGRITY_CHECK: "Contrôle d'intégrité réussi", INTEGRITY_VIOLATION: "Violation d'intégrité", ADMIN_ACTION: "Action d'administration",
+  PASSWORD_CHANGED: "Mot de passe modifié", PASSWORD_CHANGE_FAILED: "Échec du changement de mot de passe",
+  RATE_LIMITED: "Trop de tentatives depuis une adresse",
+};
+const REASONS = {
+  "missing token": "Jeton absent", "expired token": "Jeton expiré", "invalid token": "Jeton invalide",
+  "unknown or disabled user": "Utilisateur inconnu ou désactivé", "bad credentials": "identifiants incorrects",
+  "account locked": "compte bloqué", InvalidState: "étape de l'élection incorrecte",
+  InvalidCandidate: "candidat inexistant", DuplicateBallot: "bulletin déjà enregistré",
+  "revoked token": "Jeton révoqué (mot de passe changé depuis)",
+  "wrong current password": "mot de passe actuel incorrect", "same password": "identique à l'ancien",
+  "weak password": "ne respecte pas la politique de mot de passe",
+};
+const FILTERS = [["", "Tous"], ["CRITICAL", "Critiques"], ["WARNING", "Avertissements"], ["VOTE_CAST", "Votes"], ["ADMIN_ACTION", "Administration"]];
+let filter = "";
+let state = "Setup";
+
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+const ACTIONS = {
+  create_user: (d) => `Compte ${d.role === "admin" ? "administrateur" : "électeur"} « ${d.target} » créé${d.must_change_password ? ", changement de mot de passe exigé" : ""}`,
+  add_candidate: (d) => `Candidat « ${d.name} » ajouté`,
+  open_election: () => "Vote ouvert",
+  close_election: () => "Vote clos",
+};
+function describe(ev) {
+  const d = ev.details || {};
+  const reason = d.reason ? (REASONS[d.reason] || d.reason) : "";
+  let text = "";
+  if (d.action) text = (ACTIONS[d.action] || ((x) => x.action.replace(/_/g, " ")))(d);
+  else if (d.scope) text = `Limite de ${d.limit} tentatives en ${Math.round(d.window_seconds / 60)} min atteinte (${d.scope === "login" ? "connexion" : "changement de mot de passe"}), nouvel essai dans ${d.retry_after} s`;
+  else if (d.sessions_revoked) text = "Les sessions ouvertes avant le changement ont été révoquées";
+  else if (d.path && d.required) text = `Tentative d'accès à ${d.path}, qui exige le rôle ${d.required.map((r) => r === "admin" ? "administrateur" : "électeur").join(" ou ")}`;
+  else if (reason) text = d.path ? `${reason} lors de l'appel à ${d.path}` : `Motif : ${reason}`;
+  else if (d.invalid_receipts) text = `${plural(d.invalid_receipts.length, "reçu a échoué", "reçus ont échoué")} à la vérification`;
+  else if (d.errors) text = `Reçu ${short(d.receipt_id, 8, 4)} : contrôle échoué`;
+  else if (d.checked !== undefined) text = `${plural(d.checked, "reçu vérifié", "reçus vérifiés")}, tous valides`;
+  else if (d.receipt_id) text = `Reçu ${short(d.receipt_id, 8, 4)}`;
+  else if (d.minutes) text = `Bloqué ${d.minutes} minutes après des échecs répétés`;
+  else if (d.voter_hash) text = "Le smart contract a refusé un second vote de la même identité";
+  const tx = d.tx_hash ? el("code", {}, `  tx ${short(d.tx_hash, 8, 4)}`) : null;
+  return [text, tx];
+}
+
+async function load() {
+  const [r, e, users] = await Promise.all([API.request("/admin/results"), API.request("/election"), API.request("/admin/users")]);
+  state = e.state;
+  $("#title").textContent = e.election_name;
+
+  // étapes
+  const idx = STAGES.indexOf(state);
+  const lc = $("#lifecycle"); lc.replaceChildren();
+  STAGES.forEach((s, i) => {
+    if (i) lc.append(el("span", { class: `bar${i <= idx ? " done" : ""}` }));
+    lc.append(el("span", { class: `stage${i < idx ? " done" : i === idx ? " current" : ""}`, "aria-current": i === idx ? "step" : false },
+      el("span", { class: "dot" }), el("span", { class: "label" }, STAGE_LABEL[s])));
+  });
+  const [help, action] = STAGE_TEXT[state];
+  $("#stage-help").textContent = help; $("#stage-help").className = "muted";
+  const adv = $("#advance-btn"); adv.hidden = !action; adv.textContent = action || "";
+  adv.className = state === "Open" ? "btn danger" : "btn";
+  $("#cand-form").hidden = state !== "Setup";
+
+  const voters = users.filter((u) => u.role === "voter");
+  const voted = voters.filter((u) => u.has_voted).length;
+  $("#facts").replaceChildren(...[
+    ["Votes sur la blockchain", r.total_records], ["Participation", voters.length ? `${voted} sur ${voters.length}` : "Aucun électeur"],
+    ["Bloc", e.block_number], ["Contrat", short(e.contract_address, 8, 6)],
+  ].map(([k, v]) => el("div", {}, el("span", {}, k), el("strong", { class: k === "Contrat" ? "hash" : "" }, v))));
+
+  // résultats
+  const total = r.candidates.reduce((a, c) => a + c.votes, 0);
+  const max = Math.max(0, ...r.candidates.map((c) => c.votes));
+  $("#results").replaceChildren(...(r.candidates.length ? r.candidates.map((c) => {
+    const pct = total ? Math.round((c.votes / total) * 100) : 0;
+    return el("li", { class: c.votes && c.votes === max ? "lead" : "" },
+      el("div", { class: "result-top" }, el("strong", {}, c.name), el("span", { class: "muted" }, `${c.votes} voix, ${pct} %`)),
+      el("div", { class: "result-bar", role: "img", "aria-label": `${pct} %` }, el("span", { style: { width: `${pct}%` } })));
+  }) : [el("li", { class: "empty-state" }, "Aucun candidat pour l'instant. Ajoutez le premier ci-dessous.")]));
+
+  // utilisateurs
+  $("#turnout").textContent = `${plural(users.length, "compte", "comptes")}.`;
+  $("#users").replaceChildren(...users.map((u) => el("tr", {},
+    el("td", {}, el("strong", { style: { fontWeight: 650 } }, u.username), u.full_name ? el("div", { class: "muted small" }, u.full_name) : null,
+      u.must_change_password ? el("div", { class: "small", style: { color: "var(--warn)" } }, "Doit changer son mot de passe") : null),
+    el("td", {}, el("span", { class: `chip ${u.role === "admin" ? "warn" : "neutral"}` }, u.role === "admin" ? "Administrateur" : "Électeur")),
+    el("td", {}, u.role !== "voter" ? "—" : u.has_voted ? el("span", { class: "chip ok" }, "A voté") : el("span", { class: "muted" }, "Pas encore")),
+    el("td", { class: "muted" }, when(u.last_login)))));
+
+  await loadEvents();
+}
+
+async function loadEvents() {
+  const q = !filter ? "" : ["CRITICAL", "WARNING"].includes(filter) ? "" : `&type=${filter}`;
+  let evs = await API.request(`/admin/security-events?limit=200${q}`);
+  if (["CRITICAL", "WARNING"].includes(filter)) evs = evs.filter((e) => e.severity === filter);
+  $("#filters").replaceChildren(...FILTERS.map(([k, label]) => el("button", { type: "button", "aria-pressed": String(filter === k),
+    onclick: () => { filter = k; loadEvents(); } }, label)));
+  const SEV = { INFO: "Information", WARNING: "Avertissement", CRITICAL: "Critique" };
+  $("#events").replaceChildren(...(evs.length ? evs.map((ev) => el("li", {},
+    el("span", { class: `sev ${ev.severity}`, title: SEV[ev.severity] || ev.severity }),
+    el("time", { datetime: ev.timestamp }, when(ev.timestamp)),
+    el("div", { class: "body" },
+      el("div", {}, el("span", { class: "what" }, EVENTS[ev.type] || ev.type), " ", el("span", { class: "muted" }, ev.username ? `par ${ev.username}` : "anonyme"), ev.ip ? el("span", { class: "muted" }, ` depuis ${ev.ip}`) : null),
+      el("div", { class: "detail" }, describe(ev)))))
+    : [el("li", { class: "empty-state", style: { display: "block" } }, "Aucun événement ne correspond à ce filtre.")]));
+}
+
+async function act(fn, okMsg) {
+  try { await fn(); toast(okMsg); await load(); return true; }
+  catch (err) { toast(err.message, "error"); return false; }
+}
+
+$("#advance-btn").onclick = () => {
+  if (state === "Setup") act(() => API.request("/admin/election/open", { method: "POST" }), "Vote ouvert.");
+  else if (state === "Open" && confirmClose()) act(() => API.request("/admin/election/close", { method: "POST" }), "Vote clos.");
+};
+function confirmClose() {
+  const b = $("#advance-btn");
+  if (b.dataset.armed) { delete b.dataset.armed; return true; }
+  b.dataset.armed = "1"; b.textContent = "Cliquez à nouveau pour clore";
+  setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = "Clore le vote"; } }, 4000);
+  return false;
+}
+$("#cand-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const name = $("#cname").value.trim();
+  if (await act(() => API.request("/admin/candidates", { method: "POST", body: { name } }), `${name} a été ajouté au bulletin.`)) $("#cand-form").reset();
+};
+$("#user-form").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const body = { username: $("#nu").value.trim(), full_name: $("#nf").value.trim(), password: $("#np").value, role: $("#nr").value,
+                 must_change_password: $("#nmc").checked };
+  if (await act(() => API.request("/admin/users", { method: "POST", body }), `Utilisateur ${body.username} ajouté.`)) $("#user-form").reset();
+};
+$("#chain-btn").onclick = async () => {
+  const r = await API.request("/admin/security-events/verify");
+  $("#chain-result").replaceChildren(el("span", { class: `chip ${r.valid ? "ok" : "bad"}` },
+    r.valid ? `Journal intact, ${plural(r.checked, "entrée", "entrées")}` : `Journal modifié à l'entrée n° ${r.broken_at_seq}`));
+};
+
+load().catch((err) => notice("#global-msg", err.message, "error"));
+</script>
+</body>
+</html>

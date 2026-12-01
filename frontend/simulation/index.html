@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scrutin Polling Room Simulation</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
 <style>
 /* Scrutin simulation, printed-ballot edition. One visual world, no dark theme:
    grey paper stock, black ink rules, square corners, one blue and one vermilion.
    Layout: one screen. 3D polling room on the left with a transport bar under it,
    a fixed inspector column on the right (steps, chain, security log). */
+@font-face { font-family: "Public Sans"; src: url("../fonts/public-sans.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("../fonts/plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("../fonts/plex-mono-500.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
 :root {
   --paper: #ebe9e3;
   --sheet: #f7f6f2;
@@ -25,8 +25,10 @@
   --stamp: #e03a12;      /* large marks only */
   --void: #b3290a;       /* small red text */
   --void-soft: #f6ddd6;
-  --sans: Archivo, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Courier Prime", ui-monospace, "Courier New", monospace;
+  /* Fonts are the web client's own files (../fonts): the project works offline and its content security policy
+     allows nothing from other sites. Archivo and Courier Prime are used instead if they are installed on the machine. */
+  --sans: Archivo, "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Courier Prime", "Plex Mono", ui-monospace, "Courier New", monospace;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -62,8 +64,11 @@ button, select, input { font: inherit; color: inherit; border-radius: 0; }
 }
 .scenarios button .n { width: 24px; height: 24px; border: 2px solid currentColor; display: grid; place-items: center; font-size: 16px; line-height: 1; padding-top: 1px; }
 .scenarios button:hover { color: var(--accent); }
+@media (max-width: 1800px) { .scenarios button:not([aria-current="true"]) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .scenarios button[aria-current="true"] { background: var(--ink); color: var(--sheet); }
 .scenarios button:disabled { color: var(--ink-3); cursor: default; }
+.applink { align-self: center; flex: none; font: 700 13px/1 var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--ink); padding: 12px 4px; }
+.applink:hover { color: var(--accent); }
 .lang { display: flex; align-items: center; gap: 4px; flex: none; }
 .lang button { background: none; border: 2px solid transparent; padding: 4px 7px 2px; font: 700 14px/1 var(--mono); color: var(--ink-3); cursor: pointer; }
 .lang button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
@@ -118,8 +123,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
   display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-wrap: wrap;
 }
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 2px 16px 0;
-  font-size: 20px; line-height: 1; letter-spacing: .03em; border: 2px solid var(--accent);
+  display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 2px 12px 0;
+  font-size: 16px; line-height: 1; letter-spacing: .03em; border: 2px solid var(--accent);
   background: var(--accent); color: var(--white); cursor: pointer;
 }
 .btn.quiet { background: transparent; color: var(--ink); border-color: var(--ink); }
@@ -239,6 +244,7 @@ h3.sec { font-size: 20px; line-height: 1; letter-spacing: .04em; color: var(--in
     Scrutin <small data-i18n="brandTag">simulation</small>
   </div>
   <nav class="scenarios" id="scenarios" aria-label="Scenarios"></nav>
+  <a class="applink" href="../index.html">← Application</a>
   <div class="lang" role="group" aria-label="Language">
     <button type="button" id="lang-en" aria-pressed="true">EN</button>
     <button type="button" id="lang-fr" aria-pressed="false">FR</button>
@@ -2113,7 +2119,7 @@ function applyScenario() { // everything that depends on which scenario is showi
   const chip = $("sc-chip"); chip.textContent = SC.chipKey ? T(SC.chipKey) : SC.chip[0]; chip.className = "chip " + SC.chip[1];
   const nav = $("scenarios"); nav.textContent = "";
   T("sc").forEach((name, i) => {
-    const b = el("button"); b.type = "button"; b.append(el("span", "n", String(i + 1)), document.createTextNode(name));
+    const b = el("button"); b.type = "button"; b.title = name; b.append(el("span", "n", String(i + 1)), el("span", "t", name));
     if (SCENARIOS[i] === SC) b.setAttribute("aria-current", "true");
     if (SCENARIOS[i]) b.onclick = () => setScenario(i); else { b.disabled = true; b.title = T("soon"); }
     nav.append(b);

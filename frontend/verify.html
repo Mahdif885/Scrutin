@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scrutin · Vérifier</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main>
+  <div class="split">
+    <div>
+      <h1>Vérifiez qu'un vote a été compté tel qu'il a été exprimé.</h1>
+      <p class="lede">Saisissez l'identifiant d'un reçu. Le bulletin stocké dans la base de données est comparé au hash enregistré par le smart contract au moment du vote.</p>
+      <form class="inline-form" id="one-form" style="margin-top:28px">
+        <input id="rid" required placeholder="Identifiant du reçu, ex. 5c92c368-5d23-…" aria-label="Identifiant du reçu" spellcheck="false" autocomplete="off">
+        <button class="btn" type="submit">Vérifier le reçu</button>
+      </form>
+      <div id="msg" hidden></div>
+    </div>
+
+    <section class="sheet" id="result" aria-live="polite">
+      <h2>Ce qui est vérifié</h2>
+      <ul class="checks" id="checklist"></ul>
+      <p class="muted small" style="margin-top:18px">Le résultat s'affiche ici après la vérification d'un reçu.</p>
+    </section>
+  </div>
+
+  <section class="sheet" style="margin-top:40px">
+    <div class="section-head">
+      <div>
+        <h2>Audit complet</h2>
+        <p>Chaque reçu de la base de données est comparé à la blockchain. Les résultats du vote sont recalculés et comparés eux aussi.</p>
+      </div>
+      <button class="btn quiet" id="all-btn">Lancer l'audit complet</button>
+    </div>
+    <div id="summary"></div>
+    <div class="table-wrap" id="audit-table" hidden>
+      <table>
+        <thead><tr><th>Reçu</th><th>Hash en base</th><th>Hash sur la blockchain</th><th>Enregistrement</th><th>Résultat</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
+
+<script src="js/api.js?v=2026-11-03"></script>
+<script>
+if (!requireLogin()) throw new Error("not signed in");
+
+const CHECKS = [
+  ["decrypt", "Le bulletin stocké se déchiffre (AES-256-GCM)"],
+  ["hash", "Son hash SHA-256 correspond à son contenu"],
+  ["chain", "Ce hash correspond à l'enregistrement sur la blockchain"],
+  ["signature", "La signature ECDSA du serveur est valide"],
+];
+const TICK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CROSS = '<svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
+
+function checklist(checks) {
+  return CHECKS.map(([key, label]) => {
+    const state = !checks ? "" : checks[key] ? "pass" : "fail";
+    return el("li", { class: state }, el("span", { class: "tick", "aria-hidden": "true" }, !checks ? "·" : checks[key] ? "✓" : "✕"),
+      el("span", {}, label, checks && !checks[key] ? el("span", { class: "sr-only" }, " (échec)") : null));
+  });
+}
+$("#checklist").replaceChildren(...checklist(null));
+
+function renderResult(r) {
+  const seal = el("span", { class: "seal" }); seal.innerHTML = r.valid ? TICK : CROSS;
+  const same = r.ballot_hash === r.onchain_ballot_hash;
+  $("#result").replaceChildren(
+    el("h2", {}, "Reçu ", el("span", { class: "hash", style: { fontSize: "16px" } }, short(r.receipt_id, 8, 4))),
+    el("div", { class: `verdict ${r.valid ? "ok" : "bad"}` }, seal, el("div", {},
+      el("h3", {}, r.valid ? "Compté tel qu'exprimé" : "Falsification détectée"),
+      el("p", {}, r.valid ? `Correspond à l'enregistrement n° ${r.record_index} sur la blockchain, bloc ${r.block_number ?? "—"}.`
+                          : "Les données stockées ne correspondent plus à ce que la blockchain a enregistré."))),
+    el("div", { class: "fp-pair" },
+      el("div", {}, el("div", { class: "label" }, el("span", {}, "Stocké dans la base de données"), el("span", { class: "hash muted" }, short(r.ballot_hash))), fingerprint(r.ballot_hash)),
+      el("div", {}, el("div", { class: "label" }, el("span", {}, "Inscrit sur la blockchain"), el("span", { class: "hash muted" }, short(r.onchain_ballot_hash))), fingerprint(r.onchain_ballot_hash)),
+      el("p", { class: "small muted" }, same ? "Les deux empreintes sont identiques." : "Les empreintes diffèrent : la copie en base a été modifiée après le vote.")),
+    el("ul", { class: "checks" }, checklist(r.checks)),
+  );
+}
+
+async function checkReceipt(id) {
+  $("#msg").hidden = true;
+  let r;
+  try { r = await API.request(`/integrity/receipt/${encodeURIComponent(id)}`); }
+  catch (err) {
+    if (err.status === 409 && err.data && err.data.detail) r = err.data.detail;
+    else { notice("#msg", err.message, "error"); return; }
+  }
+  renderResult(r);
+}
+
+$("#one-form").onsubmit = (ev) => { ev.preventDefault(); checkReceipt($("#rid").value.trim()); };
+
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+$("#all-btn").onclick = async () => {
+  const btn = $("#all-btn"); btn.disabled = true; btn.textContent = "Audit en cours…";
+  try {
+    const r = await API.request("/integrity/verify");
+    const facts = [
+      [plural(r.checked, "reçu vérifié", "reçus vérifiés"), null],
+      [plural(r.invalid, "falsifié", "falsifiés"), r.invalid ? "bad" : "ok"],
+      [r.record_count_matches ? "Nombre de reçus conforme à la blockchain" : "Nombre de reçus différent de la blockchain", r.record_count_matches ? "ok" : "bad"],
+      [r.tally_matches ? "Résultats concordants" : "Résultats discordants", r.tally_matches ? "ok" : "bad"],
+    ];
+    $("#summary").replaceChildren(el("div", { class: "row", style: { marginBottom: "18px" } },
+      el("span", { class: `chip ${r.valid ? "ok" : "bad"}` }, r.valid ? "Données de l'élection intactes" : "Violation d'intégrité"),
+      ...facts.map(([t, k]) => el("span", { class: `chip ${k || "neutral"}` }, t))));
+    $("#audit-table").hidden = !r.receipts.length;
+    if (!r.receipts.length) $("#summary").append(el("p", { class: "empty-state" }, "Aucun vote n'a encore été exprimé."));
+    $("#rows").replaceChildren(...r.receipts.map((x) => el("tr", {},
+      el("td", {}, el("button", { class: "linkish hash", onclick: () => { $("#rid").value = x.receipt_id; checkReceipt(x.receipt_id); window.scrollTo({ top: 0 }); } }, short(x.receipt_id, 8, 4))),
+      el("td", {}, fingerprint(x.ballot_hash, { small: true })),
+      el("td", {}, fingerprint(x.onchain_ballot_hash, { small: true })),
+      el("td", {}, `n° ${x.record_index}`),
+      el("td", {}, el("span", { class: `chip ${x.valid ? "ok" : "bad"}` }, x.valid ? "Valide" : "Falsifié")))));
+  } catch (err) { notice("#msg", err.message, "error"); }
+  finally { btn.disabled = false; btn.textContent = "Relancer l'audit complet"; }
+};
+
+const pre = new URLSearchParams(location.search).get("receipt");
+if (pre) { $("#rid").value = pre; checkReceipt(pre); }
+</script>
+</body>
+</html>
