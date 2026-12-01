@@ -81,6 +81,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
   font-size: 16px; line-height: 1.05; letter-spacing: .03em;
 }
 .lbl small { display: block; font: 400 11.5px/1.3 var(--mono); font-stretch: 100%; text-transform: none; letter-spacing: 0; color: var(--ink-2); }
+.lbl.st:not(.on):not(.bad):not(.keep) small { display: none; } /* a quiet station shows its name only */
 .lbl.on { border: 2.5px solid var(--accent); color: var(--accent); }
 .lbl.bad { border: 2.5px solid var(--stamp); color: var(--void); }
 .lbl.tag { padding: 2px 6px 1px; font: 700 12px/1.3 var(--mono); font-stretch: 100%; text-transform: none; letter-spacing: 0; border-width: 1px; }
@@ -766,7 +767,7 @@ const A = { // packet anchor points
   booth: b => [BOOTH_X[b], 1.4, 2.5], block: n => [-5 + (n - 1), 2.5, -5.5]
 };
 const COL = { http: "#4a63ee", chain: "#121212", db: "#8c9bf0", log: "#77756e", ok: "#1b36c4" };
-const SHIRTS = ["#1b36c4", "#e0a81c", "#2b2b2b", "#8c9bf0", "#a39f95"];
+const SHIRTS = ["#1b36c4", "#e0a81c", "#f7f6f2", "#8c9bf0", "#a39f95"];
 const SKINS = ["#e8b98f", "#8d5a3b", "#f1cfa9", "#b97a4f", "#d9a273"];
 const HAIRS = ["#2b1d14", "#141414", "#7a4a22", "#1f1a17", "#4a3526"];
 const BASE_CLOCK = Date.UTC(2026, 10, 30, 9, 0, 0);
@@ -1445,12 +1446,25 @@ function xf(p, x, y, z, rx = 0, ry = 0, rz = 0) {
 const rgbCache = {};
 const rgb = h => rgbCache[h] || (rgbCache[h] = [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]);
 
-let prog, U = {}, MESH = {};
+let PR = [], MESH = {}, MODELS = null; // PR[0] draws rigid meshes, PR[1] draws skinned characters
+const BONES = 23;
 function initGL() {
   // aO is a smoothed direction per vertex, used to push the back faces outwards for the ink outline
-  const vs = `attribute vec3 aP; attribute vec3 aN; attribute vec3 aO; uniform mat4 uVP, uM; uniform mat3 uR; uniform vec3 uIS; uniform float uOut;
+  const vs = skin => `${skin ? "#define SKIN" : ""}
+    attribute vec3 aP; attribute vec3 aN; attribute vec3 aO;
+    #ifdef SKIN
+    attribute vec4 aJ; attribute vec4 aW; uniform mat4 uB[${BONES}];
+    #endif
+    uniform mat4 uVP, uM; uniform mat3 uR; uniform vec3 uIS; uniform float uOut;
     varying vec3 vN;
-    void main(){ vec4 w = uM * vec4(aP, 1.0); if (uOut > 0.0) w.xyz += normalize(uR * aO) * uOut; vN = uR * (aN * uIS); gl_Position = uVP * w; }`;
+    void main(){
+      vec4 lp = vec4(aP, 1.0); vec3 ln = aN; vec3 lo = aO;
+    #ifdef SKIN
+      mat4 sk = (aW.x * uB[int(aJ.x)] + aW.y * uB[int(aJ.y)] + aW.z * uB[int(aJ.z)] + aW.w * uB[int(aJ.w)]) / (aW.x + aW.y + aW.z + aW.w);
+      lp = sk * lp; ln = (sk * vec4(ln, 0.0)).xyz; lo = (sk * vec4(lo, 0.0)).xyz;
+    #endif
+      vec4 w = uM * lp; if (uOut > 0.0) w.xyz += normalize(uR * lo) * uOut; vN = uR * (ln * uIS); gl_Position = uVP * w;
+    }`;
   // uSh: 0 = lit in three flat tones, 1 = floor shadow printed as halftone dots, 2 = flat ink
   const fs = `precision mediump float; varying vec3 vN;
     uniform vec3 uC, uL, uSky, uGnd, uSun; uniform float uA, uE, uSh, uDot;
@@ -1469,11 +1483,13 @@ function initGL() {
     }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
-  gl.bindAttribLocation(prog, 0, "aP"); gl.bindAttribLocation(prog, 1, "aN"); gl.bindAttribLocation(prog, 2, "aO"); gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-  gl.useProgram(prog);
-  for (const n of ["uVP", "uM", "uR", "uIS", "uC", "uL", "uSky", "uGnd", "uSun", "uA", "uE", "uSh", "uOut", "uDot"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const skin of [false, true]) {
+    const p = gl.createProgram(), U = {}; gl.attachShader(p, sh(gl.VERTEX_SHADER, vs(skin))); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    ["aP", "aN", "aO", "aJ", "aW"].forEach((n, i) => gl.bindAttribLocation(p, i, n)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    for (const n of ["uVP", "uM", "uR", "uIS", "uC", "uL", "uSky", "uGnd", "uSun", "uA", "uE", "uSh", "uOut", "uDot", "uB"]) U[n] = gl.getUniformLocation(p, n);
+    PR.push({ p, U });
+  }
   const mesh = (v, idx) => { // 9 floats per vertex: position, normal, outline direction
     const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
@@ -1519,11 +1535,34 @@ function initGL() {
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
 }
 
+/* Downloaded models (models/models.json, baked from the Quaternius character pack and the Kenney furniture kit, both CC0).
+   Until they arrive, or if they cannot be fetched, the room draws its hand-built stand-ins. */
+async function loadModels() {
+  const r = await fetch("models/models.json"); if (!r.ok) throw new Error("models/models.json " + r.status);
+  const pack = await r.json(), man = pack.manifest, bin = atob(pack.data), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); // the binary travels as base64 inside the JSON
+  const buf = bytes.buffer;
+  const upload = (e, stride) => {
+    const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(buf, e.v, e.vn * stride), gl.STATIC_DRAW);
+    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(buf, e.i, e.in), gl.STATIC_DRAW);
+    return { vb, ib, n: e.in, skinned: stride === 28 };
+  };
+  const chars = {}, furn = {};
+  for (const [k, e] of Object.entries(man.chars)) {
+    const anims = {}; for (const [a, [off, n, fps]] of Object.entries(e.anims)) anims[a] = { f: new Float32Array(buf, off, n * BONES * 12), n, fps };
+    chars[k] = { mesh: upload(e, 28), groups: e.groups, anims, hand: e.hand, handJoint: e.handJoint };
+  }
+  for (const [k, e] of Object.entries(man.furn)) furn[k] = { mesh: upload(e, 36), groups: e.groups, size: e.size };
+  MODELS = { chars, furn };
+}
+
 let list = [];
-// queue one mesh: M is a rigid frame, s its scale. o: {e: flat colour 0..1, a: alpha, ns: no shadow, ol: ink outline (defaults to "casts a shadow")}
+// queue one mesh: M is a rigid frame, s its scale.
+// o: {e: flat colour 0..1, a: alpha, ns: no shadow, ol: ink outline (defaults to "casts a shadow"), sub: [first index, count], skin: bone matrices}
 function put(mesh, M, sx, sy, sz, color, o) {
   const a = o && o.a != null ? o.a : 1, ns = !!(o && o.ns);
-  list.push({ mesh, M, s: [sx, sy, sz], c: typeof color === "string" ? rgb(color) : color, e: o && o.e || 0, a, ns, ol: o && o.ol != null ? o.ol : !ns && a >= 1 });
+  list.push({ mesh, M, s: [sx, sy, sz], c: typeof color === "string" ? rgb(color) : color, e: o && o.e || 0, a, ns, ol: o && o.ol != null ? o.ol : !ns && a >= 1,
+    off: o && o.sub ? o.sub[0] : 0, cnt: o && o.sub ? o.sub[1] : mesh.n, skin: o && o.skin || null });
 }
 const box = (x, y, z, sx, sy, sz, color, o) => put(MESH.box, xf(IDENT, x, y, z), sx, sy, sz, color, o);
 
@@ -1535,45 +1574,56 @@ function flush(pal) {
   cam.vp = M4.mul(M4.persp(0.66, asp, 0.5, 120), M4.look(cam.eye, cam.tgt, [0, 1, 0]));
   const Ld = [-0.42, -0.8, -0.43], h = 0.016;
   const SHM = new Float32Array([1, 0, 0, 0, -Ld[0] / Ld[1], 0, -Ld[2] / Ld[1], 0, 0, 0, 1, 0, Ld[0] / Ld[1] * h, h, Ld[2] / Ld[1] * h, 1]);
+  const VPS = M4.mul(cam.vp, SHM), dot = 3.8 * canvas.width / cam.w, m = new Float32Array(16), r3 = new Float32Array(9);
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(...rgb(pal.clear), 1); gl.clearStencil(0);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-  gl.uniform3fv(U.uL, Ld); gl.uniform3fv(U.uSky, pal.sky); gl.uniform3fv(U.uGnd, pal.gnd); gl.uniform3fv(U.uSun, pal.sun);
-  gl.uniform1f(U.uDot, 3.8 * canvas.width / cam.w); gl.uniform1f(U.uOut, 0);
-  const m = new Float32Array(16), r3 = new Float32Array(9);
-  let bound = null;
-  const draw = (it, own) => { // own: use the item's own colour (false in the outline and shadow passes)
-    if (bound !== it.mesh) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, it.mesh.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, it.mesh.ib);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24); bound = it.mesh;
+  // one pass over the list for each of the two programs; `own` = use the item's own colour
+  const pass = (vp, sh, out, col, alpha, own, want) => {
+    for (let k = 0; k < 2; k++) {
+      const U = PR[k].U; let bound = null, first = true;
+      for (const it of list) {
+        if (!!it.skin !== (k === 1) || !want(it)) continue;
+        if (first) {
+          first = false; gl.useProgram(PR[k].p);
+          gl.uniform3fv(U.uL, Ld); gl.uniform3fv(U.uSky, pal.sky); gl.uniform3fv(U.uGnd, pal.gnd); gl.uniform3fv(U.uSun, pal.sun); gl.uniform1f(U.uDot, dot);
+          gl.uniformMatrix4fv(U.uVP, false, vp); gl.uniform1f(U.uSh, sh); gl.uniform1f(U.uOut, out);
+          if (!own) { gl.uniform3fv(U.uC, col); gl.uniform1f(U.uA, alpha); gl.uniform1f(U.uE, 0); }
+          if (k) { gl.enableVertexAttribArray(3); gl.enableVertexAttribArray(4); } else { gl.disableVertexAttribArray(3); gl.disableVertexAttribArray(4); }
+        }
+        if (bound !== it.mesh) {
+          bound = it.mesh; gl.bindBuffer(gl.ARRAY_BUFFER, it.mesh.vb); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, it.mesh.ib);
+          if (k) {
+            gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, 28, 12); gl.vertexAttribPointer(2, 3, gl.BYTE, true, 28, 16);
+            gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, false, 28, 20); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, 28, 24);
+          } else { gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 36, 12); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 36, 24); }
+        }
+        const M = it.M, s = it.s;
+        for (let c = 0; c < 3; c++) for (let r = 0; r < 4; r++) m[c * 4 + r] = M[c * 4 + r] * s[c];
+        m[12] = M[12]; m[13] = M[13]; m[14] = M[14]; m[15] = 1;
+        gl.uniformMatrix4fv(U.uM, false, m);
+        r3[0] = M[0]; r3[1] = M[1]; r3[2] = M[2]; r3[3] = M[4]; r3[4] = M[5]; r3[5] = M[6]; r3[6] = M[8]; r3[7] = M[9]; r3[8] = M[10];
+        gl.uniformMatrix3fv(U.uR, false, r3); gl.uniform3f(U.uIS, 1 / s[0], 1 / s[1], 1 / s[2]);
+        if (k) gl.uniformMatrix4fv(U.uB, false, it.skin);
+        if (own) { gl.uniform3fv(U.uC, it.c); gl.uniform1f(U.uA, it.a); gl.uniform1f(U.uE, it.e); }
+        gl.drawElements(gl.TRIANGLES, it.cnt, gl.UNSIGNED_SHORT, it.off * 2);
+      }
     }
-    const M = it.M, s = it.s;
-    for (let c = 0; c < 3; c++) for (let r = 0; r < 4; r++) m[c * 4 + r] = M[c * 4 + r] * s[c];
-    m[12] = M[12]; m[13] = M[13]; m[14] = M[14]; m[15] = 1;
-    gl.uniformMatrix4fv(U.uM, false, m);
-    r3[0] = M[0]; r3[1] = M[1]; r3[2] = M[2]; r3[3] = M[4]; r3[4] = M[5]; r3[5] = M[6]; r3[6] = M[8]; r3[7] = M[9]; r3[8] = M[10];
-    gl.uniformMatrix3fv(U.uR, false, r3); gl.uniform3f(U.uIS, 1 / s[0], 1 / s[1], 1 / s[2]);
-    if (own) { gl.uniform3fv(U.uC, it.c); gl.uniform1f(U.uA, it.a); gl.uniform1f(U.uE, it.e); }
-    gl.drawElements(gl.TRIANGLES, it.mesh.n, gl.UNSIGNED_SHORT, 0);
   };
   // 1. opaque, in three flat tones
-  gl.uniformMatrix4fv(U.uVP, false, cam.vp); gl.uniform1f(U.uSh, 0);
   gl.disable(gl.BLEND); gl.depthMask(true);
-  for (const it of list) if (it.a >= 1) draw(it, true);
+  pass(cam.vp, 0, 0, null, 1, true, it => it.a >= 1);
   // 2. ink outlines: back faces pushed outwards, about 1.4 px wide at any zoom
-  gl.cullFace(gl.FRONT); gl.uniform1f(U.uSh, 2); gl.uniform1f(U.uOut, 0.0013 * cam.dist); gl.uniform3fv(U.uC, pal.line);
-  for (const it of list) if (it.ol) draw(it, false);
-  gl.cullFace(gl.BACK); gl.uniform1f(U.uOut, 0);
+  gl.cullFace(gl.FRONT);
+  pass(cam.vp, 2, 0.0013 * cam.dist, pal.line, 1, false, it => it.ol);
+  gl.cullFace(gl.BACK);
   // 3. shadows flattened onto the floor as halftone dots; the stencil keeps overlaps from printing twice
-  gl.uniformMatrix4fv(U.uVP, false, M4.mul(cam.vp, SHM)); gl.uniform1f(U.uSh, 1);
-  gl.uniform3fv(U.uC, pal.shadow); gl.uniform1f(U.uA, pal.shadowA);
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.disable(gl.CULL_FACE);
   gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
-  for (const it of list) if (!it.ns && it.a >= 1) draw(it, false);
+  pass(VPS, 1, 0, pal.shadow, pal.shadowA, false, it => !it.ns && it.a >= 1);
   gl.disable(gl.STENCIL_TEST); gl.enable(gl.CULL_FACE);
   // 4. translucent floor rings and highlights
-  gl.uniformMatrix4fv(U.uVP, false, cam.vp); gl.uniform1f(U.uSh, 0);
-  for (const it of list) if (it.a < 1) draw(it, true);
+  pass(cam.vp, 0, 0, null, 1, true, it => it.a < 1);
   gl.depthMask(true);
   list = [];
 }
@@ -1594,6 +1644,84 @@ const PAL = { clear: "#ebe9e3", floor: "#e7e4dc", grid: "#c6cbe8", lane: "#d8d4c
   sky: [0.74, 0.74, 0.73], gnd: [0.5, 0.5, 0.49], sun: [0.42, 0.42, 0.4], line: [0.07, 0.07, 0.07], shadow: [0.07, 0.07, 0.07], shadowA: 0.8 };
 // eight looks so the queue reads as different people
 const STYLES = [{ hair: 0 }, { hair: 1, skirt: true }, { hair: 3, hat: BLUE }, { hair: 2, bag: "#2b2b2b" }, { hair: 0, bag: BLUE }, { hair: 1 }, { hair: 3, hat: "#1c1c1c" }, { hair: 3, hat: "#3b3a36" }];
+
+/* ---- downloaded models: which character plays whom, and how each material is inked ---- */
+const MODEL_OF = { 0: "Casual_Male", 1: "Casual_Female", 2: "Casual2_Male", 3: "Casual2_Female", 4: "Casual3_Male", 6: "Casual_Bald", 7: "Suit_Male", 9: "Suit_Female" };
+const LOOK = { // per actor seed: trousers, hair, and for the suits the jacket and tie
+  0: { pants: "#77756e", hair: "#e0a81c" }, 1: { pants: "#3b3a36", hair: "#f7f6f2" }, 2: { pants: BLUE, hair: "#a39f95" }, 3: { pants: "#55534d", hair: "#e0a81c" },
+  4: { pants: "#16298f", hair: "#f7f6f2" }, 6: { pants: "#3b3a36" }, 7: { suit: "#3b3a36", tie: BAD, hair: "#a39f95" }, 9: { suit: BLUE, tie: "#e0a81c", hair: "#e0a81c" }
+};
+const MAT = { wood: "#eae7de", woodDark: "#3b3a36", metal: "#1c1c1c", metalDark: INK, metalMedium: "#55534d", carpet: BLUE, carpetDarker: "#16298f", carpetWhite: WHITE, carpetBlue: BLUE, plant: "#3c4a3f", lamp: "#e0a81c", _defaultMat: WHITE };
+// place a furniture model: o.h / o.w set its height or width in metres, o.scale stretches it, o.map recolours materials
+function model(name, x, y, z, yaw, o = {}) {
+  const f = MODELS.furn[name], u = o.h ? o.h / f.size[1] : o.w ? o.w / f.size[0] : 1, s = o.scale ? o.scale.map((k, i) => k / f.size[i]) : [u, u, u];
+  const M = xf(IDENT, x, y, z, 0, yaw, 0);
+  for (const [mat, off, cnt] of f.groups) put(f.mesh, M, s[0], s[1], s[2], o.map && o.map[mat] || MAT[mat] || WHITE, { sub: [off, cnt], ns: o.ns, e: mat === "lamp" ? 0.85 : 0 });
+}
+// blend sampled animations into one set of bone matrices. layers: [name, seconds, weight, loops]
+const _acc = new Float32Array(BONES * 12);
+function boneMats(ch, layers) {
+  _acc.fill(0); let tw = 0;
+  for (const [name, time, w, loop] of layers) {
+    if (w <= 0.001) continue;
+    const A = ch.anims[name], ft = A.n < 2 ? 0 : loop ? ((time * A.fps) % A.n + A.n) % A.n : clamp(time * A.fps, 0, A.n - 1);
+    const i0 = Math.floor(ft), i1 = A.n < 2 ? 0 : loop ? (i0 + 1) % A.n : Math.min(i0 + 1, A.n - 1), u = ft - i0, a = i0 * BONES * 12, b = i1 * BONES * 12, f = A.f;
+    for (let k = 0; k < BONES * 12; k++) _acc[k] += w * ((1 - u) * f[a + k] + u * f[b + k]);
+    tw += w;
+  }
+  const out = new Float32Array(BONES * 16);
+  for (let j = 0; j < BONES; j++) { for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) out[j * 16 + c * 4 + r] = _acc[j * 12 + r * 4 + c] / tw; out[j * 16 + 15] = 1; }
+  return out;
+}
+// how long a pose flag has been on, looking back up to `max` seconds (-1 if off or on for longer)
+function since(a, t, flag, max) {
+  if (!flag(SC.pose(a, t))) return -1;
+  for (let d = 0.15; d <= max; d += 0.15) if (!flag(SC.pose(a, t - d))) return d - 0.075;
+  return -1;
+}
+const bump = (x, len, fade = 0.25) => x < 0 ? 0 : Math.min(1, x / fade, (len - x) / fade); // ease in and out of a one-shot animation
+function character(a, p, t) {
+  const ch = MODELS.chars[MODEL_OF[a.seed]], look = LOOK[a.seed] || {}, w = p.walk || 0;
+  let reach = 0; if (a.pose !== false) for (let k = 0; k < 3; k++) reach += SC.pose(a, t - k * 0.12).reach ? 1 / 3 : 0;
+  const joy = a.fixed ? -1 : since(a, t, q => !!q.hold, 1.9), woe = a.fixed ? -1 : since(a, t, q => !!(q.badge && q.badgeBad), 2.5);
+  const wj = bump(joy, 1.85), ww = bump(woe, 2.45), base = Math.max(0, 1 - Math.max(reach, wj, ww));
+  const mats = boneMats(ch, [["Idle", t + a.seed * 0.9, base * (1 - w) + 0.001, true], ["Walk", (p.dist || 0) / STRIDE * 1.25 + a.seed * 0.3, base * w, true],
+    ["Reach", 0, reach * (1 - Math.max(wj, ww)), false], ["Victory", joy, wj, false], ["Defeat", woe, ww, false]]);
+  const M = xf(IDENT, p.x, 0, p.z, 0, p.yaw, 0);
+  const ink = { Skin: "#1a1a1a", Face: WHITE, Belt: INK, Shirt: look.suit ? WHITE : a.shirt, Pants: look.pants || "#55534d", Hair: look.hair || "#a39f95", Black: look.suit, Details: look.tie };
+  for (const [mat, off, cnt] of ch.groups) put(ch.mesh, M, CH_K, CH_K, CH_K, ink[mat] || "#55534d", { sub: [off, cnt], skin: mats, e: mat === "Face" ? 0.9 : 0 });
+  if (p.hold) { // the receipt, carried in the right hand
+    const j = ch.handJoint * 16, [hx, hy, hz] = ch.hand, K = CH_K;
+    const lx = mats[j] * hx + mats[j + 4] * hy + mats[j + 8] * hz + mats[j + 12], ly = mats[j + 1] * hx + mats[j + 5] * hy + mats[j + 9] * hz + mats[j + 13], lz = mats[j + 2] * hx + mats[j + 6] * hy + mats[j + 10] * hz + mats[j + 14];
+    put(MESH.box, xf(M, lx * K, ly * K + 0.16, lz * K + 0.03, 0.25, 0, 0.1), 0.24, 0.32, 0.014, WHITE, { e: 0.6 });
+  }
+  const card = (col, strike) => { // session token turning over the head
+    const k = xf(M, 0, 2.4 + Math.sin(t * 2.4 + a.seed) * 0.04, 0, 0, t * 1.6, 0);
+    put(MESH.box, k, 0.32, 0.21, 0.035, col, { e: 0.8, ns: true, ol: true });
+    if (strike) put(MESH.box, xf(k, 0, 0, 0, 0, 0, 0.6), 0.4, 0.045, 0.045, BAD, { e: 1, ns: true }); else put(MESH.box, xf(k, 0, 0.035, 0), 0.22, 0.035, 0.04, INK, { e: 1, ns: true });
+  };
+  if (p.jwt) card("#e0a81c", false);
+  if (p.fake) card("#b9b5aa", true);
+}
+const SHELF = [0.07, 0.62, 1.17]; // heights of the bookcase shelves at 1.75 m tall
+const STRIDE = 1.45; // metres covered by one walk cycle (two steps)
+// A pose with the rough edges taken off: the heading is averaged over a short window so corners are turned, not snapped,
+// people standing still shift a little, and `dist` is the ground covered so far, which drives the walk cycle so feet keep pace with speed.
+function motion(a, t) {
+  const p = SC.pose(a, t); let sx = 0, cx = 0;
+  for (const d of [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]) { const y = d ? SC.pose(a, t + d).yaw : p.yaw; sx += Math.sin(y); cx += Math.cos(y); }
+  p.yaw = Math.atan2(sx, cx) + (1 - (p.walk || 0)) * Math.sin(t * 0.45 + a.seed * 1.9) * 0.09;
+  if (a.walked_in !== SC) { // distance table for this actor, built once per scenario
+    const n = Math.ceil(SC.END / 0.05) + 3, D = new Float32Array(n); let q = SC.pose(a, 0);
+    for (let i = 1; i < n; i++) { const r = SC.pose(a, i * 0.05), step = Math.hypot(r.x - q.x, r.z - q.z); D[i] = D[i - 1] + (step < 0.5 ? step : 0); q = r; }
+    a.walked = D; a.walked_in = SC;
+  }
+  const f = clamp(t / 0.05, 0, a.walked.length - 1.001), i = Math.floor(f);
+  p.dist = a.walked[i] + (a.walked[i + 1] - a.walked[i]) * (f - i);
+  return p;
+}
+const CH_K = 1.15; // the pack's figures are short and big-headed; this brings them up to desk height
+const OFFICIAL = { seed: 9, fixed: true, pose: false, shirt: WHITE };
 
 function person(x, z, yaw, o) {
   const ph = o.t * 9.5 + o.seed * 2.1, w = o.walk || 0, sw = Math.sin(ph) * 0.62 * w, st = STYLES[o.seed % STYLES.length];
@@ -1660,10 +1788,18 @@ function drawScene(t) {
     put(MESH.box, xf(xf(IDENT, -8.6, 2.45, -5.93, 0, 0, Math.PI / 2), 0, 0.09, 0), 0.035, 0.18, 0.01, INK, flat);
     put(MESH.box, xf(xf(IDENT, -8.6, 2.45, -5.93, 0, 0, -t / 3600 * 6.283), 0, 0.13, 0), 0.025, 0.26, 0.01, INK, flat);
     put(MESH.box, xf(xf(IDENT, -8.6, 2.45, -5.925, 0, 0, -t / 60 * 6.283), 0, 0.13, 0), 0.012, 0.3, 0.01, BAD, { e: 1, ns: true });
+    if (MODELS) { // reference shelves under the clock
+      for (const x of [-9.05, -8.2]) model("bookcaseOpen", x, 0, -5.62, 0, { h: 1.75 });
+      model("books", -9.05, SHELF[1], -5.6, 0.1, { h: 0.22 }); model("books", -8.3, SHELF[2], -5.6, -0.1, { h: 0.22 }); model("books", -8.05, SHELF[0], -5.6, 0, { h: 0.22 });
+      model("cardboardBoxClosed", -9.1, SHELF[0], -5.6, 0.1, { h: 0.3 }); model("radio", -8.2, 1.75, -5.62, 0, { h: 0.3 }); model("plantSmall3", -9.05, 1.75, -5.62, 0, { h: 0.34 });
+      model("lampRoundFloor", -7.5, 0, -5.55, 0, { h: 1.9 });
+    }
   }
   if (cam.eye[0] > -10.6) {
     box(-10.7, 1.6, 0, 0.2, 3.2, 12.4, P.wall, lined); box(-10.585, 0.1, 0, 0.03, 0.2, 12.2, INK, flat); box(-10.59, 1.2, -1.4, 0.02, 0.05, 9, BLUE, flat);
     box(-10.57, 1.08, LANE_Z, 0.06, 2.16, 1.3, BLUE, lined); box(-10.53, 1.05, LANE_Z + 0.45, 0.04, 0.05, 0.14, WHITE, flat); box(-10.55, 2.42, LANE_Z, 0.05, 0.22, 1.0, INK, flat);
+    if (MODELS) { model("coatRackStanding", -10.05, 0, 2.15, 0.4, { h: 1.8, map: { wood: "#1c1c1c" } });
+      model("sideTable", -10.12, 0, 1.0, Math.PI / 2, { scale: [0.95, 0.78, 0.55] }); model("kitchenCoffeeMachine", -10.12, 0.78, 1.05, Math.PI / 2, { h: 0.44 }); model("plantSmall1", -10.12, 0.78, 0.68, 0, { h: 0.3 }); model("rugDoormat", -9.85, 0.006, LANE_Z, Math.PI / 2, { w: 1.2, ns: true, map: { wood: "#55534d" } }); }
     for (const z0 of [-2.9, -0.4]) { // notice boards with pinned sheets
       box(-10.57, 1.95, z0, 0.05, 1.15, 1.9, P.board, lined);
       [[-0.58, WHITE, BLUE], [0, WHITE, INK], [0.58, "#f1e3b0", INK]].forEach(([dz, paper, head], i) => {
@@ -1676,25 +1812,44 @@ function drawScene(t) {
   if (cam.eye[0] < 9) {
     box(9.1, 1.6, 0, 0.2, 3.2, 12.4, P.wall, lined); box(8.985, 0.1, 0, 0.03, 0.2, 12.2, INK, flat); box(8.99, 1.2, -1.4, 0.02, 0.05, 9, BLUE, flat);
     box(8.97, 1.08, 4.8, 0.06, 2.16, 1.3, P.dark, lined); box(8.93, 1.05, 4.35, 0.04, 0.05, 0.14, WHITE, flat); box(8.95, 2.42, 4.8, 0.05, 0.22, 1.0, WHITE, lined);
-    box(8.5, 0.44, -1.3, 0.55, 0.08, 2.7, P.dark); for (const z of [-2.4, -0.2]) box(8.5, 0.2, z, 0.45, 0.4, 0.08, INK); // bench
+    for (const z of [-4.1, -1.2]) { // windows: black frame, pale blue pane
+      box(8.975, 2.15, z, 0.05, 1.05, 1.6, INK, flat); box(8.955, 2.15, z, 0.03, 0.93, 1.48, "#cfd5f5", { e: 0.85, ns: true });
+      box(8.94, 2.15, z, 0.03, 0.93, 0.05, INK, flat); box(8.94, 2.15, z, 0.03, 0.05, 1.48, INK, flat); box(8.9, 1.6, z, 0.16, 0.05, 1.7, WHITE, lined);
+      if (MODELS) { model("plantSmall1", 8.88, 1.63, z - 0.45, 0, { h: 0.34 }); model("plantSmall2", 8.88, 1.63, z + 0.4, 1, { h: 0.3 }); }
+    }
+    if (MODELS) { // waiting corner: rug, sofa, low table, information screen
+      model("rugRound", 7.55, 0.006, 2.6, 0, { w: 2.7, ns: true, map: { carpet: "#dcd9d0", carpetDarker: "#77756e" } });
+      model("loungeSofa", 8.45, 0, 2.6, -Math.PI / 2, { w: 2.0, map: { carpet: "#a39f95", wood: "#1c1c1c" } }); model("pillowBlue", 8.55, 0.5, 3.25, -Math.PI / 2 + 0.3, { w: 0.5, map: { carpetBlue: "#e0a81c" } });
+      model("tableCoffee", 7.45, 0, 2.6, Math.PI / 2, { w: 1.2 }); model("plantSmall3", 7.45, 0.42, 2.25, 0, { h: 0.32 }); model("books", 7.45, 0.42, 2.9, 1.2, { h: 0.16 });
+      model("televisionModern", 8.88, 1.55, 2.6, -Math.PI / 2, { w: 1.5 });
+    }
+    if (MODELS) { for (const z of [-2.3, -1.2, -0.1]) model("benchCushion", 8.55, 0, z, -Math.PI / 2, { h: 1.05, map: { carpet: "#55534d" } }); model("rugDoormat", 8.25, 0.006, 4.8, Math.PI / 2, { w: 1.2, ns: true, map: { wood: "#55534d" } }); }
+    else { box(8.5, 0.44, -1.3, 0.55, 0.08, 2.7, P.dark); for (const z of [-2.4, -0.2]) box(8.5, 0.2, z, 0.45, 0.4, 0.08, INK); } // bench
   }
   /* ---- queue barrier ---- */
   for (const x of [-9.4, -8.1, -6.8]) { put(MESH.cyl, xf(IDENT, x, 0.46, LANE_Z - 0.75), 0.04, 0.92, 0.04, INK); put(MESH.cyl, xf(IDENT, x, 0.03, LANE_Z - 0.75), 0.17, 0.06, 0.17, INK); put(MESH.sph, xf(IDENT, x, 0.95, LANE_Z - 0.75), 0.06, 0.06, 0.06, P.metal); }
   box(-8.1, 0.84, LANE_Z - 0.75, 2.6, 0.05, 0.035, BLUE, flat);
   /* ---- plants: black pots, flat leaves ---- */
-  for (const [x, z] of [[-9.7, -5.1], [8.1, -5.1], [8.1, 1.4]]) {
+  for (const [x, z, ph] of MODELS ? [[-10.0, -4.4, 1.8], [8.1, -5.1, 1.7], [8.4, 0.95, 1.6], [-3.0, 2.4, 1.5], [5.15, 2.4, 1.7], [-2.3, -5.3, 1.4], [2.7, -5.3, 1.6], [-10.1, 5.75, 1.9], [8.5, 5.8, 1.5], [-7.0, 0.6, 1.3]]
+      : [[-9.7, -5.1], [8.1, -5.1], [8.1, 1.4]]) {
+    if (MODELS) { model("pottedPlant", x, 0, z, x * 1.7 + z, { h: ph, map: { wood: "#1c1c1c", woodDark: "#3b3a36" } }); continue; }
     put(MESH.pot, xf(IDENT, x, 0.3, z), 0.34, 0.6, 0.34, P.dark);
     for (let i = 0; i < 6; i++) put(MESH.sph, xf(xf(IDENT, x, 0.62, z, 0.42 + (i % 2) * 0.22, i * 1.047 + x, 0), 0, 0.5, 0), 0.17, 0.52, 0.06, i % 2 ? P.leaf2 : P.leaf);
   }
   /* ---- sign-in desk: counter, terminal, open register, rubber stamp; the official wears a blue sash ---- */
-  box(DESK_X, 0.4, 2.55, 2.0, 0.8, 0.75, P.dark); box(DESK_X, 0.83, 2.55, 2.25, 0.06, 0.98, WHITE); box(DESK_X, 0.45, 2.93, 1.6, 0.34, 0.012, BLUE, flat);
+  if (MODELS) {
+    model("desk", DESK_X, 0, 2.55, Math.PI, { scale: [2.3, 0.86, 1.0], map: { wood: WHITE, metal: INK } });
+    model("chairDesk", DESK_X + 1.05, 0, 1.55, 0.5, { h: 1.15, map: { carpet: "#3b3a36" } }); model("trashcan", DESK_X - 1.55, 0, 2.2, 0, { h: 0.62 });
+    model("books", DESK_X + 0.95, 0.86, 2.7, 0.3, { h: 0.2 }); model("plantSmall2", DESK_X - 0.55, 0.86, 2.85, 0, { h: 0.34 });
+  } else { box(DESK_X, 0.4, 2.55, 2.0, 0.8, 0.75, P.dark); box(DESK_X, 0.83, 2.55, 2.25, 0.06, 0.98, WHITE); box(DESK_X, 0.45, 2.93, 1.6, 0.34, 0.012, BLUE, flat); }
   box(DESK_X + 0.42, 0.875, 2.48, 0.46, 0.03, 0.32, P.dark);
   put(MESH.box, xf(IDENT, DESK_X + 0.42, 1.05, 2.67, 0.22, 0, 0), 0.5, 0.36, 0.025, P.dark);
   put(MESH.box, xf(IDENT, DESK_X + 0.42, 1.05, 2.655, 0.22, 0, 0), 0.44, 0.3, 0.012, on.desk ? oc(on.desk, COL.http) : "#b9b5aa", { e: 0.95, ns: true });
   for (const s of [-1, 1]) { put(MESH.box, xf(IDENT, DESK_X - 0.42 + s * 0.17, 0.875, 2.52, 0, 0, s * 0.07), 0.33, 0.02, 0.46, P.card, lined); for (let l = 0; l < 4; l++) box(DESK_X - 0.42 + s * 0.17, 0.89, 2.36 + l * 0.1, 0.24, 0.006, 0.018, "#77756e", flat); }
   put(MESH.cyl, xf(IDENT, DESK_X - 0.95, 0.9, 2.3), 0.07, 0.07, 0.07, INK); put(MESH.cyl, xf(IDENT, DESK_X - 0.95, 0.99, 2.3), 0.035, 0.12, 0.035, BAD);
   if (on.desk) ring(DESK_X, 2.55, 1.9, oc(on.desk, COL.http), t);
-  person(DESK_X, 1.75, 0, { t, seed: 9, shirt: "#1c1c1c", skin: "#c98f62", hair: "#3a2a20", pants: "#1c1c1c", sash: BLUE });
+  if (MODELS) character(OFFICIAL, { x: DESK_X, z: 1.75, yaw: 0, walk: 0 }, t);
+  else person(DESK_X, 1.75, 0, { t, seed: 9, shirt: "#1c1c1c", skin: "#c98f62", hair: "#3a2a20", pants: "#1c1c1c", sash: BLUE });
   /* ---- voting booths: white panels on legs, blue curtains drawn back on a rail ---- */
   BOOTH_X.forEach((bx, b) => {
     box(bx, 1.15, 2.2, 1.6, 1.7, 0.07, WHITE); box(bx - 0.8, 1.15, 2.62, 0.07, 1.7, 0.9, WHITE); box(bx + 0.8, 1.15, 2.62, 0.07, 1.7, 0.9, WHITE);
@@ -1742,9 +1897,12 @@ function drawScene(t) {
     put(MESH.box, xf(IDENT, -5 + (n - 1) + (bad ? Math.sin(t * 46) * 0.07 : 0), 2.5, -5.55, 0, bad ? 0 : t * 2, 0), 0.66, 0.66, 0.66, bad ? BAD : COL.chain, { e: 1, a: bad ? 0.5 : 0.22, ns: true });
   }
   /* ---- MongoDB as an archive: a filing cabinet, stored receipts stacked on top ---- */
-  box(6.2, 0.83, -3.4, 1.55, 1.58, 0.85, P.dark);
-  for (const sx of [-0.6, 0.6]) box(6.2 + sx, 0.03, -3.4, 0.16, 0.06, 0.7, INK);
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 2; c++) {
+  if (MODELS) {
+    model("bookcaseClosedWide", 6.2, 0, -3.4, 0, { scale: [1.6, 1.62, 0.85] });
+    model("cardboardBoxClosed", 7.55, 0, -3.3, 0.2, { h: 0.62 }); model("cardboardBoxClosed", 7.5, 0.62, -3.35, -0.15, { h: 0.5 }); model("lampRoundFloor", 7.3, 0, -5.2, 0, { h: 1.9 });
+  } else box(6.2, 0.83, -3.4, 1.55, 1.58, 0.85, P.dark);
+  for (const sx of [-0.6, 0.6]) if (!MODELS) box(6.2 + sx, 0.03, -3.4, 0.16, 0.06, 0.7, INK);
+  for (let r = 0; r < 3 && !MODELS; r++) for (let c = 0; c < 2; c++) {
     const fx = 6.2 + (c - 0.5) * 0.74, fy = 0.33 + r * 0.5;
     box(fx, fy, -2.965, 0.68, 0.43, 0.03, P.card, lined); box(fx, fy - 0.07, -2.94, 0.2, 0.045, 0.03, INK, flat); box(fx, fy + 0.1, -2.946, 0.26, 0.09, 0.006, WHITE, flat);
   }
@@ -1756,7 +1914,8 @@ function drawScene(t) {
   }
   if (on.db) ring(6.2, -3.4, 1.5, oc(on.db, COL.db), t);
   /* ---- security log: a printer feeding continuous listing paper up over a roller ---- */
-  for (const sx of [-0.55, 0.55]) { put(MESH.cyl, xf(IDENT, -6.2 + sx, 0.25, -3.5), 0.04, 0.5, 0.04, INK); put(MESH.cyl, xf(IDENT, -6.2 + sx * 1.42, 1.72, -3.68), 0.028, 1.5, 0.028, INK); }
+  if (MODELS) model("sideTableDrawers", -6.2, 0, -3.5, 0, { scale: [1.5, 0.5, 0.78] });
+  for (const sx of [-0.55, 0.55]) { if (!MODELS) put(MESH.cyl, xf(IDENT, -6.2 + sx, 0.25, -3.5), 0.04, 0.5, 0.04, INK); put(MESH.cyl, xf(IDENT, -6.2 + sx * 1.42, 1.72, -3.68), 0.028, 1.5, 0.028, INK); }
   box(-6.2, 0.72, -3.5, 1.55, 0.46, 0.8, P.dark); box(-6.2, 0.96, -3.3, 1.15, 0.03, 0.3, "#3b3a36", flat); box(-5.62, 0.72, -3.09, 0.12, 0.06, 0.02, on.log ? COL.http : "#77756e", { e: 1, ns: true });
   box(-6.2, 1.7, -3.62, 1.46, 1.5, 0.03, WHITE, lined);
   put(MESH.cyl, xf(IDENT, -6.2, 2.47, -3.62, 0, 0, Math.PI / 2), 0.05, 1.62, 0.05, INK);
@@ -1770,7 +1929,8 @@ function drawScene(t) {
   if (on.log) ring(-6.2, -3.3, 1.4, oc(on.log, COL.log), t);
   /* ---- people ---- */
   for (const a of SC.actors) {
-    const p = SC.pose(a, t); a.cur = p; if (!p.visible) continue;
+    const p = motion(a, t); a.cur = p; if (!p.visible) continue;
+    if (MODELS && MODEL_OF[a.seed]) { character(a, p, t); continue; }
     person(p.x, p.z, p.yaw, { t, seed: a.seed, walk: p.walk, shirt: a.shirt, skin: a.skin, hair: a.hair, pants: a.pants, jwt: p.jwt, fake: p.fake, reach: p.reach, hold: p.hold });
   }
   /* ---- data in flight: paper slips with a coloured band (a black cube for a chain transaction), trailing dots ---- */
@@ -1805,31 +1965,51 @@ const STATIONS = [
 let TAGS = [];
 const FLASH = [mkLabel("flash"), mkLabel("flash"), mkLabel("flash"), mkLabel("flash")];
 function buildTags() { TAGS.forEach(e => e.remove()); TAGS = SC.actors.map(() => mkLabel("tag")); }
-function place(el, p, show) {
-  const s = show && project(p);
-  if (!s) { el.style.display = "none"; return; }
-  el.style.display = ""; el.style.transform = `translate(${s[0].toFixed(1)}px, ${s[1].toFixed(1)}px) translate(-50%, -100%)`;
-}
+STATIONS.find(s => s.id === "chain").el.classList.add("keep"); // the block counter stays visible
+const hudBox = document.querySelector(".hud"), capBox = document.getElementById("caption");
+const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+// Labels are laid out every frame so they never sit on top of each other, the status box or the caption.
+// Order of precedence: outcome stamps, active stations, people with a badge, quiet stations, plain name tags.
+// A label that collides tries the slots just above and below; a low-priority one that still collides is hidden.
 function updateLabels(t, on) {
+  const c = [];
   for (const s of STATIONS) {
     const html = `${T(s.title)}<small>${s.sub(t)}</small>`;
     if (html !== s.last) { s.el.innerHTML = html; s.last = html; }
-    const v = on[s.id] || (s.id === "booth" && (on.booth0 || on.booth1 || on.booth2)) || (s.id === "chain" && (on.blk6 || on.blk7) && true);
+    const v = on[s.id] || (s.id === "booth" && (on.booth0 || on.booth1 || on.booth2)) || (s.id === "chain" && (on.blk6 || on.blk7 || on.blk8) && true);
     s.el.classList.toggle("on", !!v); s.el.classList.toggle("bad", v === BAD);
-    place(s.el, s.pos, true);
+    c.push({ el: s.el, sp: project(s.pos), pr: v ? 3 : 1 });
   }
   SC.actors.forEach((a, i) => {
     const p = a.cur, tag = TAGS[i], k = `${a.name()}|${p.badge || ""}|${p.badgeBad ? 1 : 0}`;
     if (tag.dataset.k !== k) { tag.dataset.k = k; tag.innerHTML = a.name() + (p.badge ? ` · <b class="${p.badgeBad ? "bad" : ""}">${p.badge}</b>` : ""); }
-    place(tag, [p.x, p.jwt || p.fake ? 2.9 : 2.18, p.z], p.visible);
+    c.push({ el: tag, sp: p.visible && project([p.x, p.jwt || p.fake ? 2.9 : (MODELS ? 2.3 : 2.18), p.z]), pr: p.badge ? 2 : 0.5 });
   });
   const live = SC.flashes.filter(f => t >= f.t0 && t < f.t1);
   FLASH.forEach((n, i) => {
     const f = live[i]; if (!f) { n.style.display = "none"; return; }
     const tx = typeof f.text === "function" ? f.text() : f.text;
     if (n.textContent !== tx) n.textContent = tx;
-    n.className = "lbl flash " + f.cls; place(n, f.pos, true);
+    n.className = "lbl flash " + f.cls; c.push({ el: n, sp: project(f.pos), pr: 4 });
   });
+  for (const k of c) k.el.style.display = k.sp ? "" : "none";
+  const sr = stage.getBoundingClientRect(), taken = [hudBox, capBox].map(b => { const r = b.getBoundingClientRect(); return [r.left - sr.left - 4, r.top - sr.top - 4, r.right - sr.left + 4, r.bottom - sr.top + 4]; });
+  for (const k of c) if (k.sp) { k.w = k.el.offsetWidth; k.h = k.el.offsetHeight; }
+  c.sort((a, b) => b.pr - a.pr);
+  for (const k of c) {
+    if (!k.sp) continue;
+    const [x, y] = k.sp, step = k.h + 4, side = k.w * 0.6; let at = null;
+    const tries = k.pr >= 2 // important labels look sideways before they drift far from their anchor
+      ? [[0, 0], [0, -step], [0, step], [side, 0], [-side, 0], [side, -step], [-side, -step], [side, step], [-side, step], [0, 2 * step], [1.7 * side, 0], [-1.7 * side, 0], [0, 3 * step]]
+      : [[0, 0], [0, -step], [0, step], [0, -2 * step], [0, 2 * step]];
+    for (const [dx, dy] of tries) {
+      const r = [x + dx - k.w / 2 - 2, y - k.h + dy - 2, x + dx + k.w / 2 + 2, y + dy + 2];
+      if (r[0] < 0 || r[2] > cam.w || r[1] < 0 || r[3] > cam.h) continue;
+      if (!taken.some(o => hit(r, o))) { at = [dx, dy]; taken.push(r); break; }
+    }
+    if (!at) { if (k.pr < 2) { k.el.style.display = "none"; continue; } at = [0, 0]; taken.push([x - k.w / 2, y - k.h, x + k.w / 2, y]); }
+    k.el.style.transform = `translate(${(x + at[0]).toFixed(1)}px, ${(y + at[1]).toFixed(1)}px) translate(-50%, -100%)`;
+  }
 }
 
 /* =====================================================================
@@ -2036,6 +2216,7 @@ if (!gl) {
   applyLang();
 } else {
   initGL(); resize(); fitCam();
+  loadModels().catch(e => console.warn("3D models not loaded, using the hand-built room:", e.message));
   new ResizeObserver(() => { resize(); if (firstFit) { fitCam(); firstFit = false; } }).observe(stage);
   applyLang(); requestAnimationFrame(frame);
 }
