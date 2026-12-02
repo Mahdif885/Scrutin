@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scrutin · Administration</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-02">
 </head>
 <body>
 <header class="site-header" id="site-header"></header>
@@ -15,9 +15,10 @@
 
   <!-- Élection -->
   <section class="sheet">
+    <div class="cadre"><span>Cadre A · Élection</span><span>A-01</span></div>
     <div class="section-head" style="margin-bottom:0">
       <div>
-        <h1 id="title" style="font-size:clamp(26px,3.6vw,36px)">Élection</h1>
+        <h1 id="title" style="font-size:clamp(34px,4.6vw,56px)">Élection</h1>
         <p id="stage-help" style="font-size:15px;margin-top:6px"></p>
       </div>
       <button class="btn" id="advance-btn" hidden></button>
@@ -28,6 +29,7 @@
 
   <div class="cols" style="margin-top:24px">
     <section class="sheet">
+    <div class="cadre"><span>Cadre B · Résultats</span><span>A-02</span></div>
       <div class="section-head"><div><h2>Résultats</h2><p>Décomptés par le smart contract.</p></div></div>
       <ul class="results" id="results"></ul>
       <form id="cand-form" style="margin-top:24px;padding-top:20px;border-top:1px solid var(--rule-soft)">
@@ -41,6 +43,7 @@
     </section>
 
     <section class="sheet">
+    <div class="cadre"><span>Cadre C · Nouvel utilisateur</span><span>A-03</span></div>
       <div class="section-head"><div><h2>Ajouter un utilisateur</h2><p>Un électeur peut voter une fois. Un administrateur gère l'élection.</p></div></div>
       <form id="user-form">
         <div class="cols" style="gap:0 14px">
@@ -58,6 +61,7 @@
 
   <!-- Utilisateurs -->
   <section class="sheet" style="margin-top:24px">
+    <div class="cadre"><span>Cadre D · Utilisateurs</span><span>A-04</span></div>
     <div class="section-head"><div><h2>Utilisateurs</h2><p id="turnout"></p></div></div>
     <div class="table-wrap">
       <table><thead><tr><th>Utilisateur</th><th>Rôle</th><th>A voté</th><th>Dernière connexion</th></tr></thead><tbody id="users"></tbody></table>
@@ -66,6 +70,7 @@
 
   <!-- Journal de sécurité -->
   <section class="sheet" style="margin-top:24px">
+    <div class="cadre"><span>Cadre E · Journal de sécurité</span><span>A-05</span></div>
     <div class="section-head">
       <div><h2>Journal de sécurité</h2><p>Chaque entrée contient le SHA-256 de la précédente : toute modification d'une entrée passée est détectée.</p></div>
       <div class="row"><span id="chain-result"></span><button class="btn quiet" id="chain-btn">Vérifier le journal</button></div>
@@ -76,7 +81,7 @@
 </main>
 <footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
 
-<script src="js/api.js?v=2026-11-03"></script>
+<script src="js/api.js?v=2026-12-02"></script>
 <script>
 if (!requireLogin("admin")) throw new Error("admin only");
 

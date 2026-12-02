@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scrutin · Voter</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-02">
 </head>
 <body>
 <header class="site-header" id="site-header"></header>
@@ -14,8 +14,9 @@
   <!-- Connexion -->
   <section class="split" id="login-view" hidden>
     <div>
-      <h1>Votez.<br>Puis vérifiez que votre voix a été comptée.</h1>
-      <p class="lede">Une élection expérimentale où chaque bulletin est scellé par la cryptographie et inscrit sur une blockchain impossible à modifier après coup.</p>
+      <p class="eyebrow">Élection expérimentale · vote électronique vérifiable</p>
+      <h1 class="hero">Une identité.<br>Un vote.<br><span>Une preuve.</span></h1>
+      <p class="lede">Votez, puis vérifiez que votre voix a été comptée : chaque bulletin est scellé par la cryptographie et inscrit sur une blockchain impossible à modifier après coup.</p>
       <ol class="steps">
         <li><div><h3>Connectez-vous</h3><p>Votre identité et votre rôle sont vérifiés avant toute action.</p></div></li>
         <li><div><h3>Remplissez votre bulletin</h3><p>Votre choix est haché en SHA-256, signé par le serveur et stocké chiffré.</p></div></li>
@@ -23,6 +24,7 @@
       </ol>
     </div>
     <form class="sheet" id="login-form" autocomplete="on">
+      <div class="cadre"><span>Cadre A · Identification</span><span>S-01</span></div>
       <h2>Connexion</h2>
       <p class="muted small" style="margin:6px 0 22px">Utilisez le compte fourni par votre administrateur.</p>
       <label class="field"><span>Nom d'utilisateur</span><input id="u" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -40,6 +42,7 @@
       <ul class="checks" id="pw-rules" style="margin-top:28px" aria-live="polite"></ul>
     </div>
     <form class="sheet" id="pw-form" autocomplete="on">
+      <div class="cadre"><span>Cadre A · Mot de passe</span><span>S-02</span></div>
       <h2>Changer le mot de passe</h2>
       <p class="muted small" style="margin:6px 0 22px" id="pw-who"></p>
       <input type="text" id="pw-user" autocomplete="username" hidden>
@@ -55,9 +58,10 @@
   <!-- Bulletin -->
   <section id="ballot-view" hidden>
     <form class="sheet ballot" id="vote-form">
+      <div class="cadre"><span>Cadre B · Bulletin de vote</span><span>S-03</span></div>
       <div class="ballot-head">
         <div>
-          <h1 id="election-title" style="font-size:clamp(26px,3.6vw,36px)">Élection</h1>
+          <h1 id="election-title" style="font-size:clamp(34px,4.6vw,56px)">Élection</h1>
           <p class="instr" id="instr">Cochez un seul candidat, puis validez votre vote.</p>
         </div>
         <span class="chip neutral" id="state-chip">Chargement</span>
@@ -72,6 +76,7 @@
 
     <!-- Reçu -->
     <section class="sheet receipt" id="receipt-view" hidden aria-live="polite">
+      <div class="cadre" style="margin-top:-30px"><span>Cadre C · Reçu à conserver</span><span>S-04</span></div>
       <div class="receipt-head">
         <div>
           <h2>Votre vote est enregistré</h2>
@@ -87,7 +92,7 @@
 </main>
 <footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
 
-<script src="js/api.js?v=2026-11-03"></script>
+<script src="js/api.js?v=2026-12-02"></script>
 <script>
 async function showBallot() {
   if (API.role() === "admin") { location.href = "admin.html"; return; }

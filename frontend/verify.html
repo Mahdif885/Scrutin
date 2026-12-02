@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scrutin · Vérifier</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/style.css?v=2026-11-03">
+  <link rel="stylesheet" href="css/style.css?v=2026-12-02">
 </head>
 <body>
 <header class="site-header" id="site-header"></header>
@@ -13,8 +13,9 @@
 <main>
   <div class="split">
     <div>
-      <h1>Vérifiez qu'un vote a été compté tel qu'il a été exprimé.</h1>
-      <p class="lede">Saisissez l'identifiant d'un reçu. Le bulletin stocké dans la base de données est comparé au hash enregistré par le smart contract au moment du vote.</p>
+      <p class="eyebrow">Contrôle d'intégrité · base de données contre blockchain</p>
+      <h1 class="hero">Vérifier<br><span>un reçu.</span></h1>
+      <p class="lede">Un vote a-t-il été compté tel qu'il a été exprimé ? Saisissez l'identifiant d'un reçu. Le bulletin stocké dans la base de données est comparé au hash enregistré par le smart contract au moment du vote.</p>
       <form class="inline-form" id="one-form" style="margin-top:28px">
         <input id="rid" required placeholder="Identifiant du reçu, ex. 5c92c368-5d23-…" aria-label="Identifiant du reçu" spellcheck="false" autocomplete="off">
         <button class="btn" type="submit">Vérifier le reçu</button>
@@ -23,6 +24,7 @@
     </div>
 
     <section class="sheet" id="result" aria-live="polite">
+      <div class="cadre"><span>Cadre A · Résultat du contrôle</span><span>V-01</span></div>
       <h2>Ce qui est vérifié</h2>
       <ul class="checks" id="checklist"></ul>
       <p class="muted small" style="margin-top:18px">Le résultat s'affiche ici après la vérification d'un reçu.</p>
@@ -30,6 +32,7 @@
   </div>
 
   <section class="sheet" style="margin-top:40px">
+    <div class="cadre"><span>Cadre B · Audit de tous les reçus</span><span>V-02</span></div>
     <div class="section-head">
       <div>
         <h2>Audit complet</h2>
@@ -48,7 +51,7 @@
 </main>
 <footer class="note">Prototype académique pour l'étude de l'authentification, du contrôle d'accès et de l'intégrité des données. Ne pas utiliser pour de vraies élections.</footer>
 
-<script src="js/api.js?v=2026-11-03"></script>
+<script src="js/api.js?v=2026-12-02"></script>
 <script>
 if (!requireLogin()) throw new Error("not signed in");
 
@@ -74,6 +77,7 @@ function renderResult(r) {
   const seal = el("span", { class: "seal" }); seal.innerHTML = r.valid ? TICK : CROSS;
   const same = r.ballot_hash === r.onchain_ballot_hash;
   $("#result").replaceChildren(
+    el("div", { class: "cadre" }, el("span", {}, "Cadre A · Résultat du contrôle"), el("span", {}, "V-01")),
     el("h2", {}, "Reçu ", el("span", { class: "hash", style: { fontSize: "16px" } }, short(r.receipt_id, 8, 4))),
     el("div", { class: `verdict ${r.valid ? "ok" : "bad"}` }, seal, el("div", {},
       el("h3", {}, r.valid ? "Compté tel qu'exprimé" : "Falsification détectée"),

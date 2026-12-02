@@ -192,11 +192,9 @@ function fingerprint(hex, { small = false } = {}) {
 }
 
 // ------------------------------------------------------------------ header
-const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true">
-  <rect x="10.5" y="3" width="11" height="15" rx="1.5" style="fill:var(--accent)"/>
-  <path d="M13.2 10.2l2 2 3.7-4" style="fill:none;stroke:var(--accent-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round"/>
-  <rect x="3.5" y="14" width="25" height="14.5" rx="2.5" style="fill:var(--sheet);stroke:var(--ink);stroke-width:2.4"/>
-  <path d="M10.5 14h11" style="stroke:var(--ink);stroke-width:2.4;stroke-linecap:round"/>
+const LOGO = `<svg viewBox="0 0 34 34" aria-hidden="true">
+  <rect x="2" y="2" width="30" height="30" fill="#f7f6f2" stroke="#121212" stroke-width="3"/>
+  <path d="M9 10c5 4 10 9 16 15M25 8c-5 5-10 11-15 18" fill="none" stroke="#1b36c4" stroke-width="3.6" stroke-linecap="round"/>
 </svg>`;
 
 function renderHeader() {
