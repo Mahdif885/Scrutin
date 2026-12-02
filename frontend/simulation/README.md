@@ -45,18 +45,19 @@ The page opens in French; the EN button switches language.
 
 - `index.html`: the whole simulation (WebGL renderer, scenarios, interface). No build step and no
   third-party request: fonts come from `../fonts`, in line with the project's content security policy.
-- `models/models.json`: characters and furniture, baked into one file (about 4.6 MB).
+- `models/models.json`: characters and furniture, baked into one file (about 3.9 MB).
 - `shots/`: screenshots of the real application, shown beside the matching step.
 
 ## Rebuilding the models
 
-Needs Python with numpy. Download the two packs listed in `CREDITS.md`, then from the repository root:
+Needs Python with numpy. Download the packs listed in `CREDITS.md`, then from the repository root:
 
 ```
-python scripts/simulation/bake.py "<Ultimate Animated Character Pack>/glTF" "<kenney_furniture-kit>/Models/GLTF format" frontend/simulation/models
+python scripts/simulation/bake.py "<Animated Men Characters>/FBX" "<Animated Women Characters>/FBX" "<kenney_furniture-kit>/Models/GLTF format" frontend/simulation/models
 ```
 
 The lists of characters, animations and furniture are at the top of `scripts/simulation/bake.py`.
+The character packs ship as FBX; `fbxio.py` reads them directly, so no converter is needed.
 
 ## Earlier version
 

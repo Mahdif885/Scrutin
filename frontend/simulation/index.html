@@ -872,6 +872,14 @@ function alongPath(pts, u) {
   }
   return pts[0];
 }
+// Walk a path at the same pace for everyone. The walker leaves at t = a and is due at t = b: a short path is finished early and the
+// walker waits; a long one may run up to `late` seconds over before the pace is raised. Speed ramps up and down over RAMP seconds.
+const PACE = 2.2, RAMP = 0.45;
+function walkPath(pts, t, a, b, late = 1.2) {
+  let total = 0; for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  const dur = Math.max(2 * RAMP, Math.min(total / PACE + RAMP, b - a + late)), x = clamp(t - a, 0, dur), v = 1 / (dur - RAMP);
+  return alongPath(pts, x < RAMP ? v * x * x / (2 * RAMP) : x < dur - RAMP ? v * (x - RAMP / 2) : 1 - v * (dur - x) * (dur - x) / (2 * RAMP));
+}
 const countAt = (arr, t, key = "t") => arr.reduce((n, o) => n + (o[key] <= t ? 1 : 0), 0);
 // turn a position function into a pose: heading follows the movement, legs swing with speed
 function poseFrom(xz, t, rest) {
@@ -894,9 +902,8 @@ function voterXZ(v, t) {
     for (let k = 0; k <= v.i; k++) q -= sstep((t - S1.voters[k].T0) / L.atDesk);
     return [DESK_X - (q < 1 ? 1.6 * q : 1.6 + 0.85 * (q - 1)), LANE_Z];
   }
-  if (lt < L.atBooth) return alongPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [bx, 4.7], [bx, 3.45]], sstep((lt - L.toBooth) / (L.atBooth - L.toBooth)));
-  if (lt < L.leave) return [bx, 3.45];
-  return alongPath([[bx, 3.45], [bx + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], Math.pow(clamp((lt - L.leave) / (L.gone - L.leave)), 1.15));
+  if (lt < L.leave) return walkPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [bx, 4.7], [bx, 3.45]], lt, L.toBooth, L.atBooth);
+  return walkPath([[bx, 3.45], [bx + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], lt, L.leave, L.gone, 3);
 }
 Object.assign(S1, {
   id: "normal-vote", titleKey: "scTitle", ledeKey: "scLede", chip: ["201 Created", "ok"], chainNote: "chainNote",
@@ -908,7 +915,7 @@ Object.assign(S1, {
   pose(a, t) {
     const v = a.v, lt = t - v.T0;
     const p = poseFrom(tt => voterXZ(v, tt), t, lt < L.atDesk ? Math.PI / 2 : lt < L.leave ? Math.PI : Math.PI / 2);
-    return Object.assign(p, { visible: lt < L.gone && p.x < 9.3, jwt: lt >= L.jwt, hold: lt >= L.receipt, reach: lt >= L.atBooth + 0.3 && lt < L.post,
+    return Object.assign(p, { visible: p.x < 9.3, jwt: lt >= L.jwt, hold: lt >= L.receipt, reach: lt >= L.atBooth + 0.3 && lt < L.post,
       badge: lt >= L.receipt ? T("receiptTag") : lt >= L.jwt ? "JWT" : "" });
   },
   boothState(b, t) { // 0 idle, 1 in use, 2 receipt shown
@@ -997,11 +1004,9 @@ function buildUnauth() {
   flashes.push({ t0: R.backC, t1: R.backC + 1.4, pos: [DESK_X, 2.0, 2.6], text: "401 Unauthorized", cls: "bad" });
 
   const xz = t => {
-    if (t < R.booth) return alongPath([[-10.3, 4.4], [-9.2, 5.1], [-3, 5.1], [bx, 4.6], [bx, 3.45]], sstep((t - R.enter) / (R.booth - R.enter)));
-    if (t < R.toDesk) return [bx, 3.45];
-    if (t < R.desk) return alongPath([[bx, 3.45], [bx, 4.7], [DESK_X + 1, 4.7], [DESK_X, LANE_Z]], sstep((t - R.toDesk) / (R.desk - R.toDesk)));
-    if (t < R.leave) return [DESK_X, LANE_Z];
-    return alongPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.8], [8.4, 4.8], [11, 4.8]], Math.pow(clamp((t - R.leave) / (R.gone - R.leave)), 1.1));
+    if (t < R.toDesk) return walkPath([[-10.3, 4.4], [-9.2, 5.1], [-3, 5.1], [bx, 4.6], [bx, 3.45]], t, R.enter, R.booth);
+    if (t < R.leave) return walkPath([[bx, 3.45], [bx, 4.7], [DESK_X + 1, 4.7], [DESK_X, LANE_Z]], t, R.toDesk, R.desk);
+    return walkPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.8], [8.4, 4.8], [11, 4.8]], t, R.leave, R.gone, 3);
   };
   const visitor = { visitor: true, seed: 6, shirt: "#6b6963", skin: "#d2a37c", hair: "#23201f", pants: "#30364a", name: () => T("visitor") };
   const queue = [0, 1, 2].map(k => ({ q: k, seed: k, shirt: SHIRTS[k], skin: SKINS[k], hair: HAIRS[k], name: () => "voter" + (k + 1) }));
@@ -1017,7 +1022,7 @@ function buildUnauth() {
       if (!a.visitor) return { x: DESK_X - 1.6 - 0.85 * a.q, z: LANE_Z, yaw: Math.PI / 2, walk: 0, visible: true, badge: "" };
       const p = poseFrom(xz, t, t < R.booth ? Math.PI / 2 : t < R.leave ? Math.PI : Math.PI / 2);
       const refused = (t >= R.backA && t < R.forge) || (t >= R.backB && t < R.toDesk) || t >= R.backC;
-      return Object.assign(p, { visible: t >= R.enter && t < R.gone && p.x < 9.3, fake: t >= R.forge && t < R.toDesk,
+      return Object.assign(p, { visible: t >= R.enter && p.x < 9.3, fake: t >= R.forge && t < R.toDesk,
         reach: (t >= R.booth + 0.3 && t < R.reqA) || (t >= R.forge + 0.3 && t < R.reqB), badge: refused ? "401" : "", badgeBad: true });
     },
     boothState: (b, t) => b ? 0 : (t >= R.booth && t < R.backA) || (t >= R.forge && t < R.backB) ? 1 : (t >= R.backA && t < R.forge) || (t >= R.backB && t < R.toDesk + 0.6) ? 3 : 0,
@@ -1120,11 +1125,9 @@ function buildDouble() {
 
   const xz = t => {
     if (t < R.toBooth) return [DESK_X - 1.6 * (1 - sstep((t - R.start) / (R.desk - R.start))), LANE_Z];
-    if (t < R.booth) return alongPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [b0, 4.7], [b0, 3.45]], sstep((t - R.toBooth) / (R.booth - R.toBooth)));
-    if (t < R.move) return [b0, 3.45];
-    if (t < R.booth2) return alongPath([[b0, 3.45], [b0 + 0.3, 4.5], [b1 - 0.3, 4.5], [b1, 3.45]], sstep((t - R.move) / (R.booth2 - R.move)));
-    if (t < R.leave) return [b1, 3.45];
-    return alongPath([[b1, 3.45], [b1 + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], Math.pow(clamp((t - R.leave) / (R.gone - R.leave)), 1.1));
+    if (t < R.move) return walkPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [b0, 4.7], [b0, 3.45]], t, R.toBooth, R.booth);
+    if (t < R.leave) return walkPath([[b0, 3.45], [b0 + 0.3, 4.5], [b1 - 0.3, 4.5], [b1, 3.45]], t, R.move, R.booth2);
+    return walkPath([[b1, 3.45], [b1 + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], t, R.leave, R.gone, 3);
   };
   const main = { main: true, seed: 0, shirt: SHIRTS[0], skin: SKINS[0], hair: HAIRS[0], name: () => username };
   const queue = [1, 2].map(k => ({ q: k, seed: k, shirt: SHIRTS[k], skin: SKINS[k], hair: HAIRS[k], name: () => "voter" + (k + 1) }));
@@ -1138,7 +1141,7 @@ function buildDouble() {
     pose(a, t) {
       if (!a.main) return { x: DESK_X - 1.6 - 0.85 * (a.q - sstep((t - R.start) / (R.desk - R.start))), z: LANE_Z, yaw: Math.PI / 2, walk: t > R.start && t < R.desk ? 0.5 : 0, visible: true, badge: "" };
       const p = poseFrom(xz, t, t < R.desk ? Math.PI / 2 : t < R.leave ? Math.PI : Math.PI / 2), blocked = t >= R.resp2;
-      return Object.assign(p, { visible: t < R.gone && p.x < 9.3, jwt: t >= R.jwt, hold: t >= R.receipt,
+      return Object.assign(p, { visible: p.x < 9.3, jwt: t >= R.jwt, hold: t >= R.receipt,
         reach: (t >= R.booth + 0.3 && t < R.post) || (t >= R.booth2 + 0.3 && t < R.post2),
         badge: blocked ? "409" : t >= R.receipt ? T("receiptTag") : t >= R.jwt ? "JWT" : "", badgeBad: blocked });
     },
@@ -1239,9 +1242,8 @@ function buildTamper() {
   flashes.push({ t0: R.resp2, t1: R.done, pos: [DESK_X, 2.0, 2.6], text: () => T("f4tally"), cls: "bad" });
 
   const way = [[8.4, 4.8], [6.7, 3.0], [6.2, -1.9]], bx = BOOTH_X[0];
-  const xz = t => t < R.atDb ? alongPath(way, sstep((t - R.enter) / (R.atDb - R.enter))) : t < R.leave ? way[2]
-    : alongPath([way[2], way[1], way[0], [11, 4.8]], sstep((t - R.leave) / (R.gone - R.leave)));
-  const xz1 = t => t < R.v1booth ? alongPath([[-10.3, 4.4], [-9.2, 5.1], [-3, 5.1], [bx, 4.6], [bx, 3.45]], sstep((t - R.v1enter) / (R.v1booth - R.v1enter))) : [bx, 3.45];
+  const xz = t => t < R.leave ? walkPath(way, t, R.enter, R.atDb) : walkPath([way[2], way[1], way[0], [11, 4.8]], t, R.leave, R.gone, 3);
+  const xz1 = t => walkPath([[-10.3, 4.4], [-9.2, 5.1], [-3, 5.1], [bx, 4.6], [bx, 3.45]], t, R.v1enter, R.v1booth);
   const intruder = { role: "intruder", seed: 7, shirt: "#3b3a36", skin: "#c99a78", hair: "#1c1a1a", pants: "#262626", name: () => T("intruder") };
   const voter1 = { role: "voter1", seed: 0, shirt: SHIRTS[0], skin: SKINS[0], hair: HAIRS[0], name: () => "voter1" };
   const queue = [0, 1].map(k => ({ q: k, seed: k + 3, shirt: SHIRTS[k + 3], skin: SKINS[k + 3], hair: HAIRS[k + 3], name: () => "voter" + (k + 4) }));
@@ -1255,7 +1257,7 @@ function buildTamper() {
     marks: [{ t: R.audit1, label: () => T("mkAudit1") }, { t: R.edit, label: () => T("mkEdit") }, { t: R.v1booth, label: () => T("mkVerify") }, { t: R.audit2 + 1.5, label: () => T("mkAudit2") }],
     proof: t => t < R.edit ? "10" : t < R.v1booth ? "11" : t < R.audit2 ? "12" : "13",
     pose(a, t) {
-      if (a.role === "intruder") { const p = poseFrom(xz, t, Math.PI); return Object.assign(p, { visible: t >= R.enter && t < R.gone && p.x < 9.3, reach: t >= R.edit + 0.2 && t < R.editEnd, badge: "" }); }
+      if (a.role === "intruder") { const p = poseFrom(xz, t, Math.PI); return Object.assign(p, { visible: t >= R.enter && p.x < 9.3, reach: t >= R.edit + 0.2 && t < R.editEnd, badge: "" }); }
       if (a.role === "voter1") { const p = poseFrom(xz1, t, t < R.v1booth ? Math.PI / 2 : Math.PI);
         return Object.assign(p, { visible: t >= R.v1enter, jwt: true, hold: true, reach: t >= R.v1booth + 0.2 && t < R.vReq, badge: t >= R.vBack ? "409" : "JWT", badgeBad: t >= R.vBack }); }
       return { x: DESK_X - 1.6 - 0.85 * a.q, z: LANE_Z, yaw: Math.PI / 2, walk: 0, visible: true, badge: "" };
@@ -1351,9 +1353,8 @@ function buildRbac() {
 
   const xz = t => {
     if (t < R.toBooth) return [DESK_X - 1.6 * (1 - sstep((t - R.start) / (R.desk - R.start))), LANE_Z];
-    if (t < R.booth) return alongPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [bx, 4.7], [bx, 3.45]], sstep((t - R.toBooth) / (R.booth - R.toBooth)));
-    if (t < R.leave) return [bx, 3.45];
-    return alongPath([[bx, 3.45], [bx + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], Math.pow(clamp((t - R.leave) / (R.gone - R.leave)), 1.1));
+    if (t < R.leave) return walkPath([[DESK_X, LANE_Z], [DESK_X + 1, 4.7], [bx, 4.7], [bx, 3.45]], t, R.toBooth, R.booth);
+    return walkPath([[bx, 3.45], [bx + 0.5, 4.8], [8.4, 4.8], [11, 4.8]], t, R.leave, R.gone, 3);
   };
   const main = { main: true, seed: 0, shirt: SHIRTS[0], skin: SKINS[0], hair: HAIRS[0], name: () => username };
   const queue = [1, 2].map(k => ({ q: k, seed: k, shirt: SHIRTS[k], skin: SKINS[k], hair: HAIRS[k], name: () => "voter" + (k + 1) }));
@@ -1368,7 +1369,7 @@ function buildRbac() {
       if (!a.main) return { x: DESK_X - 1.6 - 0.85 * (a.q - sstep((t - R.start) / (R.desk - R.start))), z: LANE_Z, yaw: Math.PI / 2, walk: t > R.start && t < R.desk ? 0.5 : 0, visible: true, badge: "" };
       const p = poseFrom(xz, t, t < R.desk ? Math.PI / 2 : t < R.leave ? Math.PI : Math.PI / 2);
       const cur = TRY.find(x => t >= x.t && t < x.end), red = !!cur && t >= cur.back || (t >= TRY[3].back && t < R.gone);
-      return Object.assign(p, { visible: t < R.gone && p.x < 9.3, jwt: t >= R.jwt, reach: !!cur && t < cur.req, badge: red ? "403" : t >= R.jwt ? "JWT · voter" : "", badgeBad: red });
+      return Object.assign(p, { visible: p.x < 9.3, jwt: t >= R.jwt, reach: !!cur && t < cur.req, badge: red ? "403" : t >= R.jwt ? "JWT · voter" : "", badgeBad: red });
     },
     boothState(b, t) { if (b !== 1 || t < R.booth || t >= R.leave) return 0; const cur = TRY.find(x => t >= x.t && t < x.end); return cur && t >= cur.back ? 3 : 1; },
     hud: t => ({ votes: 0, receipts: 0, refused: denied(t) }),
@@ -1541,10 +1542,13 @@ function initGL() {
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
 }
 
-/* Downloaded models (models/models.json, baked from the Quaternius character pack and the Kenney furniture kit, both CC0).
+/* Downloaded models (models/models.json, baked from the Quaternius Animated Men / Women packs and the Kenney furniture kit, all CC0).
    Until they arrive, or if they cannot be fetched, the room draws its hand-built stand-ins. */
 async function loadModels() {
-  const r = await fetch("models/models.json"); if (!r.ok) throw new Error("models/models.json " + r.status);
+  MODELS = await loadPack("models/models.json");
+}
+async function loadPack(url) {
+  const r = await fetch(url); if (!r.ok) throw new Error(url + " " + r.status);
   const pack = await r.json(), man = pack.manifest, bin = atob(pack.data), bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); // the binary travels as base64 inside the JSON
   const buf = bytes.buffer;
@@ -1554,12 +1558,12 @@ async function loadModels() {
     return { vb, ib, n: e.in, skinned: stride === 28 };
   };
   const chars = {}, furn = {};
-  for (const [k, e] of Object.entries(man.chars)) {
+  for (const [k, e] of Object.entries(man.chars || {})) {
     const anims = {}; for (const [a, [off, n, fps]] of Object.entries(e.anims)) anims[a] = { f: new Float32Array(buf, off, n * BONES * 12), n, fps };
     chars[k] = { mesh: upload(e, 28), groups: e.groups, anims, hand: e.hand, handJoint: e.handJoint };
   }
-  for (const [k, e] of Object.entries(man.furn)) furn[k] = { mesh: upload(e, 36), groups: e.groups, size: e.size };
-  MODELS = { chars, furn };
+  for (const [k, e] of Object.entries(man.furn || {})) furn[k] = { mesh: upload(e, 36), groups: e.groups, size: e.size };
+  return { chars, furn };
 }
 
 let list = [];
@@ -1652,11 +1656,14 @@ const PAL = { clear: "#ebe9e3", floor: "#e7e4dc", grid: "#c6cbe8", lane: "#d8d4c
 const STYLES = [{ hair: 0 }, { hair: 1, skirt: true }, { hair: 3, hat: BLUE }, { hair: 2, bag: "#2b2b2b" }, { hair: 0, bag: BLUE }, { hair: 1 }, { hair: 3, hat: "#1c1c1c" }, { hair: 3, hat: "#3b3a36" }];
 
 /* ---- downloaded models: which character plays whom, and how each material is inked ---- */
-const MODEL_OF = { 0: "Casual_Male", 1: "Casual_Female", 2: "Casual2_Male", 3: "Casual2_Female", 4: "Casual3_Male", 6: "Casual_Bald", 7: "Suit_Male", 9: "Suit_Female" };
-const LOOK = { // per actor seed: trousers, hair, and for the suits the jacket and tie
-  0: { pants: "#77756e", hair: "#e0a81c" }, 1: { pants: "#3b3a36", hair: "#f7f6f2" }, 2: { pants: BLUE, hair: "#a39f95" }, 3: { pants: "#55534d", hair: "#e0a81c" },
-  4: { pants: "#16298f", hair: "#f7f6f2" }, 6: { pants: "#3b3a36" }, 7: { suit: "#3b3a36", tie: BAD, hair: "#a39f95" }, 9: { suit: BLUE, tie: "#e0a81c", hair: "#e0a81c" }
+// characters: Quaternius Animated Men and Animated Women packs (CC0), with their own animations
+const MODEL_OF = { 0: "Male_Casual", 1: "Female_Casual", 2: "Female_Alternative", 3: "Female_Dress", 4: "Male_Shirt", 6: "Female_TankTop", 7: "Male_LongSleeve", 9: "Male_Suit" };
+const LOOK = { // skin and hair vary from person to person; shirts keep the page's ink colours
+  0: { skin: "#e6c79c", hair: "#e0a81c", pants: "#55534d" }, 1: { skin: "#a8774f", hair: "#2b2622", pants: "#3b3a36" }, 2: { skin: "#eccfa8", hair: "#1c1c1c", shirt: "#1c1c1c", jacket: "#f7f6f2", pants: "#16298f" },
+  3: { skin: "#e6c79c", hair: "#e0a81c" }, 4: { skin: "#7d5638", hair: "#1c1c1c", pants: "#77756e", shirt2: "#16298f" }, 6: { skin: "#c99a6b", hair: "#4a3326", pants: "#30364a" },
+  7: { skin: "#d9b88c", hair: "#1c1a1a", pants: "#262626" }, 9: { skin: "#b98a5e", hair: "#f7f6f2", shirt: "#26262b", pants: "#26262b", tie: BLUE }
 };
+
 const MAT = { wood: "#eae7de", woodDark: "#3b3a36", metal: "#1c1c1c", metalDark: INK, metalMedium: "#55534d", carpet: BLUE, carpetDarker: "#16298f", carpetWhite: WHITE, carpetBlue: BLUE, plant: "#3c4a3f", lamp: "#e0a81c", _defaultMat: WHITE };
 // place a furniture model: o.h / o.w set its height or width in metres, o.scale stretches it, o.map recolours materials
 function model(name, x, y, z, yaw, o = {}) {
@@ -1689,13 +1696,16 @@ const bump = (x, len, fade = 0.25) => x < 0 ? 0 : Math.min(1, x / fade, (len - x
 function character(a, p, t) {
   const ch = MODELS.chars[MODEL_OF[a.seed]], look = LOOK[a.seed] || {}, w = p.walk || 0;
   let reach = 0; if (a.pose !== false) for (let k = 0; k < 3; k++) reach += SC.pose(a, t - k * 0.12).reach ? 1 / 3 : 0;
+  reach *= 1 - w;
   const joy = a.fixed ? -1 : since(a, t, q => !!q.hold, 1.9), woe = a.fixed ? -1 : since(a, t, q => !!(q.badge && q.badgeBad), 2.5);
   const wj = bump(joy, 1.85), ww = bump(woe, 2.45), base = Math.max(0, 1 - Math.max(reach, wj, ww));
   const mats = boneMats(ch, [["Idle", t + a.seed * 0.9, base * (1 - w) + 0.001, true], ["Walk", (p.dist || 0) / STRIDE * 1.25 + a.seed * 0.3, base * w, true],
     ["Reach", 0, reach * (1 - Math.max(wj, ww)), false], ["Victory", joy, wj, false], ["Defeat", woe, ww, false]]);
   const M = xf(IDENT, p.x, 0, p.z, 0, p.yaw, 0);
-  const ink = { Skin: "#1a1a1a", Face: WHITE, Belt: INK, Shirt: look.suit ? WHITE : a.shirt, Pants: look.pants || "#55534d", Hair: look.hair || "#a39f95", Black: look.suit, Details: look.tie };
-  for (const [mat, off, cnt] of ch.groups) put(ch.mesh, M, CH_K, CH_K, CH_K, ink[mat] || "#55534d", { sub: [off, cnt], skin: mats, e: mat === "Face" ? 0.9 : 0 });
+  const top = look.shirt || a.shirt, hair = look.hair || "#3b3a36";
+  const ink = { Skin: look.skin || "#d9b88c", Eyes: INK, Eyebrows: hair, Hair: hair, HairBase: hair, Hair2: hair, Shirt: top, Shirt2: look.shirt2 || WHITE, Dress: top, Jacket: look.jacket || a.shirt, LightJacket: "#a39f95",
+    Pants: look.pants || "#55534d", Shoes: "#1c1c1c", Socks: WHITE, Details: WHITE, TieTexture: look.tie || BAD };
+  for (const [mat, off, cnt] of ch.groups) put(ch.mesh, M, CH_K, CH_K, CH_K, ink[mat] || "#55534d", { sub: [off, cnt], skin: mats });
   if (p.hold) { // the receipt, carried in the right hand
     const j = ch.handJoint * 16, [hx, hy, hz] = ch.hand, K = CH_K;
     const lx = mats[j] * hx + mats[j + 4] * hy + mats[j + 8] * hz + mats[j + 12], ly = mats[j + 1] * hx + mats[j + 5] * hy + mats[j + 9] * hz + mats[j + 13], lz = mats[j + 2] * hx + mats[j + 6] * hy + mats[j + 10] * hz + mats[j + 14];
@@ -1726,7 +1736,7 @@ function motion(a, t) {
   p.dist = a.walked[i] + (a.walked[i + 1] - a.walked[i]) * (f - i);
   return p;
 }
-const CH_K = 1.15; // the pack's figures are short and big-headed; this brings them up to desk height
+const CH_K = 1.1; // the baked figures are 1.74 m tall; this brings them up to the furniture's scale
 const OFFICIAL = { seed: 9, fixed: true, pose: false, shirt: WHITE };
 
 function person(x, z, yaw, o) {

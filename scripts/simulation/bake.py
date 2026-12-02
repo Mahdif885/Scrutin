@@ -1,18 +1,18 @@
-"""Bake the chosen characters (skinned, with sampled animations) and furniture (static) into one binary + manifest."""
+"""Bake the characters (skinned, with sampled animations) and the furniture (static) into models.json.
+Characters: Quaternius "Animated Men" and "Animated Women" packs (FBX). Furniture: Kenney Furniture Kit (GLB). All CC0.
+usage: python bake.py <Men pack FBX folder> <Women pack FBX folder> <Kenney "GLTF format" folder> <output folder>"""
 import sys, os, json, base64, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from people import Person
 from gltfio import Scene, smooth_normals
 
-if len(sys.argv) != 4:
-    sys.exit('usage: python bake.py <Quaternius glTF folder> <Kenney "GLTF format" folder> <output folder>')
-CH_DIR, KN_DIR, OUT = [os.path.join(p, '') for p in sys.argv[1:4]]
-CHARS = ['Casual_Male', 'Casual_Female', 'Casual2_Male', 'Casual2_Female', 'Casual3_Male', 'Casual_Bald', 'Suit_Male', 'Suit_Female']
-ANIMS = [('Idle', 'Idle', 8, None), ('Walk', 'Walk', 16, None), ('Reach', 'Shoot_OneHanded', 0, 0.3), ('Victory', 'Victory', 12, None), ('Defeat', 'Defeat', 12, None)]
+if len(sys.argv) != 5: sys.exit(__doc__)
+MEN, WOMEN, KN_DIR, OUT = [os.path.join(p, '') for p in sys.argv[1:5]]
+CHARS = ['Male_Casual', 'Male_LongSleeve', 'Male_Shirt', 'Male_Suit', 'Female_Casual', 'Female_Alternative', 'Female_TankTop', 'Female_Dress']
 FURN = ['desk', 'chairDesk', 'laptop', 'books', 'bookcaseClosedWide', 'bookcaseClosedDoors', 'cardboardBoxClosed', 'pottedPlant', 'plantSmall1', 'plantSmall2',
         'bench', 'benchCushion', 'coatRackStanding', 'trashcan', 'rugRectangle', 'rugDoormat', 'lampRoundFloor', 'sideTableDrawers', 'computerScreen', 'computerKeyboard', 'table', 'lampWall',
         'loungeSofa', 'tableCoffee', 'televisionModern', 'bookcaseOpen', 'kitchenCoffeeMachine', 'sideTable', 'plantSmall3', 'pillowBlue', 'radio', 'lampSquareFloor', 'rugRound', 'loungeChair']
-HEIGHT = 1.74
-
+BONES = 23; HEIGHT = 1.74
 blob = bytearray(); man = {'chars': {}, 'furn': {}}
 def put(arr):
     while len(blob) % 4: blob.append(0)
@@ -29,32 +29,33 @@ def prims(sc, mesh):
     return np.concatenate(P), np.concatenate(N), (np.concatenate(J) if J else None), (np.concatenate(W) if W else None), np.concatenate(I), groups
 
 for name in CHARS:
-    sc = Scene(CH_DIR + name + '.gltf'); g = sc.g
-    node = next(n for n in sc.nodes if 'skin' in n); skin = g['skins'][node['skin']]; joints = skin['joints']
-    ibm = sc.A(skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
-    P, N, J, W, I, groups = prims(sc, g['meshes'][node['mesh']])
-    assert len(P) < 65536 and len(joints) == 23
-    W = W / W.sum(1, keepdims=True)
-    def skinmats(anim, t):
-        G = sc.globals(anim, t); return np.stack([G[j] @ ibm[k] for k, j in enumerate(joints)])
-    S0 = skinmats('Idle', 0); h = np.concatenate([P, np.ones((len(P), 1))], 1)
-    p0 = np.einsum('nij,nj->ni', (S0[J] * W[:, :, None, None]).sum(1), h)[:, :3]
-    k = HEIGHT / (p0[:, 1].max() - p0[:, 1].min())
-    names = [sc.nodes[j]['name'] for j in joints]; hips = S0[names.index('Hips')] @ np.linalg.inv(ibm[names.index('Hips')])
-    Nm = np.diag([k, k, k, 1.0]) @ np.array([[1, 0, 0, -hips[0, 3]], [0, 1, 0, -p0[:, 1].min()], [0, 0, 1, 0], [0, 0, 0, 1.0]])
-    anims = {}
-    for out, src, fps, at in ANIMS:
-        dur = sc.anims[src][1]
-        times = [at] if at is not None else [i / fps for i in range(int(round(dur * fps)))]
-        frames = np.stack([(Nm @ skinmats(src, t))[:, :3, :] for t in times]).astype(np.float32)  # frames x 23 x 3 x 4, row-major
-        anims[out] = [put(frames), len(times), fps or 1]
-    vb = np.zeros(len(P), dtype=[('p', '<f4', 3), ('n', 'i1', 4), ('o', 'i1', 4), ('j', 'u1', 4), ('w', 'u1', 4)])
-    vb['p'] = P; vb['n'][:, :3] = np.round(N / np.linalg.norm(N, axis=1, keepdims=True) * 127); vb['o'][:, :3] = np.round(smooth_normals(P, N) * 127)
-    vb['j'] = J; vb['w'] = np.round(W * 255)
-    fist = names.index('Fist.R'); hand = (np.linalg.inv(ibm[fist]) @ [0, 0, 0, 1])[:3]
-    man['chars'][name] = {'v': put(vb), 'vn': len(P), 'i': put(I.astype('<u2')), 'in': len(I), 'groups': groups, 'anims': anims, 'handJoint': fist, 'hand': [round(float(x), 4) for x in hand]}
-    print(name, len(P), 'verts', len(I) // 3, 'tris', [g_[0] for g_ in groups], 'scale', round(k, 3))
-
+    p = Person((MEN if name.startswith('Male') else WOMEN) + name + '.fbx'); nb = len(p.bones)
+    p0 = p.posed('Idle', 0); k = HEIGHT / (p0[:, 1].max() - p0[:, 1].min())
+    hips = p.posed('Idle', 0)[p.W[:, p.bones.index('Hips')] > 0.5].mean(0)
+    Nm = np.diag([k, k, k, 1.0]) @ np.array([[1, 0, 0, -hips[0]], [0, 1, 0, -p0[:, 1].min()], [0, 0, 1, -hips[2]], [0, 0, 0, 1.0]])
+    def frame(anim, t):
+        S = np.stack([np.eye(4)] * BONES); S[:nb] = Nm @ p.skinmats(anim, t); return S[:, :3, :]
+    def mix(a, b, u): return a * (1 - u) + b * u
+    d = p.dur; slump = frame('Death', 0.17 * d['Death']); idle0 = frame('Idle', 0)
+    ease = lambda x: x * x * (3 - 2 * x)
+    seq = {'Idle': ([frame('Idle', i / 8) for i in range(int(round(d['Idle'] * 8)))], 8),
+           'Walk': ([frame('Walk', d['Walk'] * i / 20) for i in range(20)], 16),      # one cycle in 1.25 s, as the page expects
+           'Reach': ([frame('Clapping', 0.9 * d['Clapping'])], 1),
+           'Victory': ([frame('Jump', i / 12) if i / 12 < d['Jump'] else frame('Idle', i / 12 - d['Jump']) for i in range(23)], 12),
+           'Defeat': ([mix(idle0, slump, ease(min(1, i / 12 / 0.45, max(0, (2.45 - i / 12) / 0.5)))) for i in range(30)], 12)}
+    anims = {a: [put(np.stack(F).astype(np.float32)), len(F), fps] for a, (F, fps) in seq.items()}
+    walk = np.array([p.posed('Walk', d['Walk'] * i / 8)[p.W[:, p.bones.index('Hips')] > 0.5].mean(0) for i in range(8)])
+    # triangles grouped by material
+    mats = sorted(set(p.M), key=p.M.index); tri = np.arange(len(p.P)).reshape(-1, 3); I = []; groups = []; o = 0
+    for m in mats:
+        t = tri[[x == m for x in p.M]].reshape(-1); I.append(t); groups.append([m, o, len(t)]); o += len(t)
+    I = np.concatenate(I); J = np.argsort(-p.W, 1)[:, :4]; W = np.take_along_axis(p.W, J, 1); W /= W.sum(1, keepdims=True)
+    N = p.N / np.linalg.norm(p.N, axis=1, keepdims=True)
+    vb = np.zeros(len(p.P), dtype=[('p', '<f4', 3), ('n', 'i1', 4), ('o', 'i1', 4), ('j', 'u1', 4), ('w', 'u1', 4)])
+    vb['p'] = p.P; vb['n'][:, :3] = np.round(N * 127); vb['o'][:, :3] = np.round(smooth_normals(p.P, N) * 127); vb['j'] = J; vb['w'] = np.round(W * 255)
+    hand = p.P[p.W[:, p.bones.index('Palm.R')] > 0.5].mean(0)
+    man['chars'][name] = {'v': put(vb), 'vn': len(p.P), 'i': put(I.astype('<u2')), 'in': len(I), 'groups': groups, 'anims': anims, 'handJoint': p.bones.index('Palm.R'), 'hand': [round(float(x), 4) for x in hand]}
+    print(name, len(p.P) // 3, 'tris', [g[0] for g in groups], 'walk drift', (walk.max(0) - walk.min(0)).round(1))
 for name in FURN:
     sc = Scene(KN_DIR + name + '.glb'); G = sc.globals(); Ps, Ns, Is, groups = [], [], [], []; base = 0; ioff = 0
     for i in sc.order:

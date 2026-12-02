@@ -14,8 +14,10 @@ def load(path):
         g = json.loads(raw); bufs = []
         for b in g['buffers']:
             u = b['uri']
-            assert u.startswith('data:'), 'external buffers not supported'
-            bufs.append(base64.b64decode(u.split(',', 1)[1]))
+            if u.startswith('data:'): bufs.append(base64.b64decode(u.split(',', 1)[1]))
+            else:  # a sibling file next to the .gltf (never outside its folder)
+                from urllib.parse import unquote
+                name = os.path.basename(unquote(u)); bufs.append(open(os.path.join(os.path.dirname(path), name), 'rb').read())
     return g, bufs
 
 def acc(g, bufs, i):
@@ -72,7 +74,14 @@ class Scene:
                 ch.append((c['target']['node'], c['target']['path'], acc(g, self.bufs, s['input'])[:, 0], acc(g, self.bufs, s['output']), s.get('interpolation', 'LINEAR')))
             self.anims[a['name']] = (ch, max(c[2][-1] for c in ch))
     def A(self, i): return acc(self.g, self.bufs, i)
-    def globals(self, anim=None, t=0.0):
+    def globals(self, anim=None, t=0.0, loc=None):
+        if loc is None: loc = self.locals(anim, t)
+        G = [None] * len(self.nodes)
+        for i in self.order:
+            m = np.array(self.nodes[i]['matrix'], float).reshape(4, 4).T if loc[i] is None else trs(*loc[i])
+            G[i] = G[self.parent[i]] @ m if i in self.parent else m
+        return G
+    def locals(self, anim=None, t=0.0):
         loc = [None if r is None else [r[0].copy(), r[1].copy(), r[2].copy()] for r in self.rest]
         if anim:
             for node, path, tin, out, interp in self.anims[anim][0]:
@@ -84,11 +93,30 @@ class Scene:
                     u = (t - tin[k]) / (tin[k + 1] - tin[k])
                     v = slerp(out[k], out[k + 1], u) if path == 'rotation' else out[k] + (out[k + 1] - out[k]) * u
                 loc[node][{'translation': 0, 'rotation': 1, 'scale': 2}[path]] = np.array(v, float)
-        G = [None] * len(self.nodes)
-        for i in self.order:
-            m = np.array(self.nodes[i]['matrix'], float).reshape(4, 4).T if loc[i] is None else trs(*loc[i])
-            G[i] = G[self.parent[i]] @ m if i in self.parent else m
-        return G
+        return loc
+
+def qmul(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return np.array([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz])
+
+def qinv(q): return np.array([-q[0], -q[1], -q[2], q[3]]) / float(np.dot(q, q))
+
+class Retarget:
+    """Play an animation made on one rig (src) on another rig with the same bone names (dst):
+    each bone keeps dst's own length and rest pose and takes src's rotation relative to src's rest pose."""
+    def __init__(self, dst, src, hips='pelvis'):
+        self.dst, self.src = dst, src
+        sname = {n.get('name'): i for i, n in enumerate(src.nodes)}
+        self.pair = [(i, sname[n.get('name')]) for i, n in enumerate(dst.nodes) if n.get('name') in sname and dst.rest[i] is not None and src.rest[sname[n.get('name')]] is not None and 'mesh' not in n]
+        self.hips = next(i for i, n in enumerate(dst.nodes) if n.get('name') == hips)
+        self.ratio = float(np.linalg.norm(dst.rest[self.hips][0]) / np.linalg.norm(src.rest[sname[hips]][0]))
+    def globals(self, anim, t): return self.dst.globals(loc=self.locals(anim, t))
+    def locals(self, anim, t):
+        sl = self.src.locals(anim, t); loc = [None if r is None else [r[0].copy(), r[1].copy(), r[2].copy()] for r in self.dst.rest]
+        for d, s_ in self.pair:
+            loc[d][1] = qmul(self.dst.rest[d][1], qmul(qinv(self.src.rest[s_][1]), sl[s_][1]))
+            if d == self.hips: loc[d][0] = self.dst.rest[d][0] + (sl[s_][0] - self.src.rest[s_][0]) * self.ratio
+        return loc
 
 def smooth_normals(pos, nrm):
     keys = np.round(pos * 2000).astype(np.int64)
