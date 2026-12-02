@@ -57,18 +57,22 @@ button, select, input { font: inherit; color: inherit; border-radius: 0; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 28px; line-height: 1; letter-spacing: .01em; flex: none; }
 .brand svg { width: 30px; height: 30px; flex: none; }
 .brand small { font: 700 12px/1 var(--mono); font-stretch: 100%; letter-spacing: .06em; border: 1.5px solid var(--ink); padding: 4px 6px 2px; }
-.scenarios { display: flex; align-items: stretch; gap: 0; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+/* the five scenarios get their own full-width row under the header, so every name stays readable */
+.scenarios { flex: none; display: flex; align-items: stretch; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: thin; background: var(--paper); border-bottom: 2px solid var(--ink); }
 .scenarios button {
-  display: flex; align-items: center; gap: 8px; padding: 0 12px; background: none; border: 0;
-  font-size: 18px; letter-spacing: .02em; white-space: nowrap; cursor: pointer; color: var(--ink);
+  flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 0 14px; background: none; border: 0; border-right: 1px solid var(--ink);
+  font-size: 16.5px; letter-spacing: .02em; white-space: nowrap; cursor: pointer; color: var(--ink);
 }
+.scenarios button:last-child { border-right: 0; }
+/* links to the application's own pages */
+.appnav { display: flex; align-items: stretch; flex: 1; min-width: 0; }
+.appnav a { display: flex; align-items: center; padding: 0 16px; color: var(--ink); text-decoration: none; font-family: var(--sans); font-weight: 900; font-stretch: 62%; font-size: 17px; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.appnav a:hover { background: var(--sheet); }
+.appnav a[aria-current="page"] { background: var(--ink); color: var(--sheet); }
 .scenarios button .n { width: 24px; height: 24px; border: 2px solid currentColor; display: grid; place-items: center; font-size: 16px; line-height: 1; padding-top: 1px; }
 .scenarios button:hover { color: var(--accent); }
-@media (max-width: 1800px) { .scenarios button:not([aria-current="true"]) .t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 .scenarios button[aria-current="true"] { background: var(--ink); color: var(--sheet); }
 .scenarios button:disabled { color: var(--ink-3); cursor: default; }
-.applink { align-self: center; flex: none; font: 700 13px/1 var(--mono); text-transform: uppercase; letter-spacing: .04em; color: var(--ink); padding: 12px 4px; }
-.applink:hover { color: var(--accent); }
 .lang { display: flex; align-items: center; gap: 4px; flex: none; }
 .lang button { background: none; border: 2px solid transparent; padding: 4px 7px 2px; font: 700 14px/1 var(--mono); color: var(--ink-3); cursor: pointer; }
 .lang button[aria-pressed="true"] { color: var(--ink); border-color: var(--ink); }
@@ -223,7 +227,8 @@ h3.sec { font-size: 20px; line-height: 1; letter-spacing: .04em; color: var(--in
   .panel { border-left: 0; border-top: 2px solid var(--ink); }
   .tabpane { overflow: visible; }
   .site-header { flex-wrap: wrap; padding-top: 8px; gap: 8px 16px; }
-  .scenarios { order: 3; flex-basis: 100%; min-height: 44px; }
+  .appnav { order: 3; flex-basis: 100%; min-height: 44px; margin: 0 -16px; border-top: 2px solid var(--ink); overflow-x: auto; }
+  .scenarios button { flex: none; }
   .lang { margin-left: auto; }
   .hud { padding: 8px 10px; }
   .hud h1 { font-size: 21px; }
@@ -243,13 +248,13 @@ h3.sec { font-size: 20px; line-height: 1; letter-spacing: .04em; color: var(--in
     <svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" fill="#f7f6f2" stroke="#121212" stroke-width="3"/><path d="M9 10c5 4 10 9 16 15M25 8c-5 5-10 11-15 18" fill="none" stroke="#1b36c4" stroke-width="3.6" stroke-linecap="round"/></svg>
     Scrutin <small data-i18n="brandTag">simulation</small>
   </div>
-  <nav class="scenarios" id="scenarios" aria-label="Scenarios"></nav>
-  <a class="applink" href="../index.html">← Application</a>
+  <nav class="appnav" id="appnav" aria-label="Application"></nav>
   <div class="lang" role="group" aria-label="Language">
     <button type="button" id="lang-en" aria-pressed="true">EN</button>
     <button type="button" id="lang-fr" aria-pressed="false">FR</button>
   </div>
 </header>
+<nav class="scenarios" id="scenarios" aria-label="Scenarios"></nav>
 
 <main>
   <section class="stage-col">
@@ -321,7 +326,7 @@ h3.sec { font-size: 20px; line-height: 1; letter-spacing: .04em; color: var(--in
    ===================================================================== */
 const TXT = {
   en: {
-    brandTag: "simulation", resetView: "Reset view", restart: "Restart", speed: "Speed",
+    navVote: "Vote", navVerify: "Verify", navAdmin: "Administration", navSim: "3D simulation", brandTag: "simulation", resetView: "Reset view", restart: "Restart", speed: "Speed",
     play: "Play", pause: "Pause", replay: "Replay",
     hudRecords: "votes on chain", hudReceipts: "receipts stored",
     open: "Open", closed: "Closed",
@@ -499,7 +504,7 @@ const TXT = {
       "13": "Figure 10 – Full audit: 1 falsified receipt out of 3, tally mismatch", "14": "Administrator dashboard", "15": "Security log as the administrator sees it" }
   },
   fr: {
-    brandTag: "simulation", resetView: "Recentrer la vue", restart: "Recommencer", speed: "Vitesse",
+    navVote: "Voter", navVerify: "Vérifier", navAdmin: "Administration", navSim: "Simulation 3D", brandTag: "simulation", resetView: "Recentrer la vue", restart: "Recommencer", speed: "Vitesse",
     play: "Lecture", pause: "Pause", replay: "Rejouer",
     hudRecords: "votes sur la chaîne", hudReceipts: "reçus stockés",
     open: "Ouverte", closed: "Clôturée",
@@ -2124,7 +2129,16 @@ function updateUI(t, force) {
   $("count-chain").textContent = nb; $("count-log").textContent = ne;
   if (tab === "vote") renderVote(st, proof); else if (tab === "chain") renderChain(t); else renderLog(t);
 }
+function applyNav() { // same links as the application's header; an administrator gets the administration page instead of the ballot
+  let admin = false; try { admin = sessionStorage.getItem("role") === "admin"; } catch (e) {}
+  const nav = $("appnav"); nav.textContent = "";
+  for (const [href, key] of [admin ? ["../admin.html", "navAdmin"] : ["../index.html", "navVote"], ["../verify.html", "navVerify"], ["", "navSim"]]) {
+    const a = el("a", "", T(key)); if (href) a.href = href; else { a.href = "./"; a.setAttribute("aria-current", "page"); }
+    nav.append(a);
+  }
+}
 function applyScenario() { // everything that depends on which scenario is showing
+  applyNav();
   $("sc-title").textContent = T(SC.titleKey); $("sc-lede").textContent = T(SC.ledeKey);
   const chip = $("sc-chip"); chip.textContent = SC.chipKey ? T(SC.chipKey) : SC.chip[0]; chip.className = "chip " + SC.chip[1];
   const nav = $("scenarios"); nav.textContent = "";
